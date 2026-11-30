@@ -60,6 +60,11 @@ public class ManutencaoEquipamento implements Serializable {
     @JoinColumn(name = "laboratorio_id", nullable = false)
     private Laboratorio laboratorio;
 
+    // Plano que originou esta manutenção (null = manutenção avulsa).
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "plano_id")
+    private PlanoManutencaoEquipamento plano;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private TipoManutencao tipo;
