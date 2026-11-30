@@ -1,6 +1,10 @@
 package com.sgl.service;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,6 +18,8 @@ import com.sgl.exception.BusinessRuleException;
 import com.sgl.exception.ResourceNotFoundException;
 import com.sgl.model.Equipamento;
 import com.sgl.model.Laboratorio;
+import com.sgl.model.ManutencaoEquipamento;
+import com.sgl.model.enums.SituacaoPrazo;
 import com.sgl.model.enums.SituacaoEquipamento;
 import com.sgl.model.enums.StatusManutencao;
 import com.sgl.repository.EquipamentoRepository;
@@ -43,20 +49,49 @@ public class EquipamentoService {
     private final LaboratorioRepository laboratorioRepository;
     private final UsuarioRepository usuarioRepository;
     private final AcessoLaboratorioPolicy acessoPolicy;
+    private final Clock clock;
 
     @Transactional(readOnly = true)
     public List<EquipamentoResponseDTO> listarPorLaboratorio(UUID laboratorioId) {
         UUID unidadeId = unidadeAtual();
-        return equipamentoRepository
-                .findByLaboratorioPublicIdAndLaboratorioUnidadePublicIdOrderByNomeAsc(laboratorioId, unidadeId)
+        List<Equipamento> equipamentos = equipamentoRepository
+                .findByLaboratorioPublicIdAndLaboratorioUnidadePublicIdOrderByNomeAsc(laboratorioId, unidadeId);
+        // UMA consulta da agenda do laboratório, agrupada por equipamento (evita N+1).
+        Map<UUID, List<ManutencaoEquipamento>> agenda = agendaPorEquipamento(unidadeId, laboratorioId);
+        return equipamentos.stream().map(e -> comPrazo(e, agenda)).toList();
+    }
+
+    /** Pendentes (AGENDADA/ABERTA) do laboratório, agrupadas pelo publicId do equipamento. */
+    private Map<UUID, List<ManutencaoEquipamento>> agendaPorEquipamento(UUID unidadeId, UUID laboratorioId) {
+        return manutencaoRepository
+                .findAgendaPendente(unidadeId, laboratorioId,
+                        List.of(StatusManutencao.AGENDADA, StatusManutencao.ABERTA))
                 .stream()
-                .map(EquipamentoResponseDTO::new)
-                .toList();
+                .collect(Collectors.groupingBy(m -> m.getEquipamento().getPublicId()));
+    }
+
+    /** Monta a resposta com a menor data prevista e a pior situação de prazo do equipamento. */
+    private EquipamentoResponseDTO comPrazo(Equipamento equipamento, Map<UUID, List<ManutencaoEquipamento>> agenda) {
+        EquipamentoResponseDTO dto = new EquipamentoResponseDTO(equipamento);
+        LocalDate hoje = PrazoManutencao.hoje(clock);
+        SituacaoPrazo pior = null;
+        LocalDate menor = null;
+        for (ManutencaoEquipamento m : agenda.getOrDefault(equipamento.getPublicId(), new ArrayList<>())) {
+            pior = PrazoManutencao.pior(pior, PrazoManutencao.calcular(
+                    m.getStatus(), m.getDataPrevista(), PrazoManutencao.antecedenciaDe(m), hoje));
+            if (m.getDataPrevista() != null && (menor == null || m.getDataPrevista().isBefore(menor))) {
+                menor = m.getDataPrevista();
+            }
+        }
+        dto.setProximaDataPrevista(menor);
+        dto.setSituacaoPrazo(pior);
+        return dto;
     }
 
     @Transactional(readOnly = true)
     public EquipamentoResponseDTO buscarPorId(UUID id) {
-        return new EquipamentoResponseDTO(buscarEntidade(id));
+        Equipamento equipamento = buscarEntidade(id);
+        return comPrazo(equipamento, agendaPorEquipamento(unidadeAtual(), equipamento.getLaboratorio().getPublicId()));
     }
 
     /** Usado também pelo serviço de manutenções: devolve a entidade, já limitada à unidade atual. */

@@ -12,7 +12,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -83,7 +86,6 @@ class ManutencaoEquipamentoServiceTest {
     @Mock
     private AcessoLaboratorioPolicy acessoPolicy;
 
-    @InjectMocks
     private ManutencaoEquipamentoService service;
 
     private Laboratorio laboratorio;
@@ -93,6 +95,10 @@ class ManutencaoEquipamentoServiceTest {
     @BeforeEach
     void setUp() {
         TenantContext.definir(UNIDADE_ID);
+        // "Hoje" fixo em 2026-11-30 para o cálculo do prazo ser previsível.
+        Clock clock = Clock.fixed(Instant.parse("2026-11-30T12:00:00Z"), ZoneOffset.UTC);
+        service = new ManutencaoEquipamentoService(manutencaoRepository, equipamentoRepository,
+                equipamentoService, usuarioRepository, acessoPolicy, clock);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 new AuthenticatedUser(USUARIO_ID, Set.of(PapelSistema.GESTOR), null, Set.of(),
                         SituacaoUsuario.ATIVO, UNIDADE_ID),
@@ -717,5 +723,44 @@ class ManutencaoEquipamentoServiceTest {
         assertEquals(List.of(agendadaCedo.getPublicId(), agendadaTarde.getPublicId(),
                 aberta.getPublicId(), concluida.getPublicId()),
                 lista.stream().map(ManutencaoEquipamentoResponseDTO::getId).toList());
+    }
+
+    @Test
+    void iniciarSemDescricaoMantemADoAgendamento() {
+        ManutencaoEquipamento m = manutencaoExistente(StatusManutencao.AGENDADA);
+        m.setDataAbertura(null);
+        m.setDataPrevista(LocalDate.of(2026, 12, 20));
+        m.setDescricaoProblema("Calibrar sensor");
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        InicioManutencaoRequestDTO dto = new InicioManutencaoRequestDTO();
+        dto.setDataAbertura(LocalDate.of(2026, 11, 30));
+        dto.setDescricaoProblema("   ");
+
+        service.iniciar(MANUT_ID, dto);
+
+        assertEquals("Calibrar sensor", m.getDescricaoProblema());
+    }
+
+    @Test
+    void respostaTrazSituacaoPrazoEPlanoId() {
+        UUID planoId = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
+        PlanoManutencaoEquipamento plano = PlanoManutencaoEquipamento.builder().id(5L).publicId(planoId)
+                .equipamento(equipamento).tipo(TipoManutencao.PREVENTIVA).periodicidadeMeses((short) 6)
+                .antecedenciaAvisoDias((short) 10).build();
+        ManutencaoEquipamento m = manutencaoExistente(StatusManutencao.AGENDADA);
+        m.setPlano(plano);
+        m.setDataAbertura(null);
+        m.setDataPrevista(LocalDate.of(2026, 12, 5));
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        ReagendamentoManutencaoRequestDTO dto = new ReagendamentoManutencaoRequestDTO();
+        dto.setDataPrevista(LocalDate.of(2026, 12, 5));
+
+        ManutencaoEquipamentoResponseDTO r = service.reagendar(MANUT_ID, dto);
+
+        // 5/12 está a 5 dias de hoje (30/11), dentro dos 10 de antecedência do plano.
+        assertEquals(planoId, r.getPlanoId());
+        assertEquals(com.sgl.model.enums.SituacaoPrazo.PROXIMA, r.getSituacaoPrazo());
     }
 }

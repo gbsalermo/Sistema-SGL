@@ -1,5 +1,6 @@
 package com.sgl.service;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
@@ -47,6 +48,7 @@ public class ManutencaoEquipamentoService {
     private final EquipamentoService equipamentoService;
     private final UsuarioRepository usuarioRepository;
     private final AcessoLaboratorioPolicy acessoPolicy;
+    private final Clock clock;
 
     @Transactional(readOnly = true)
     public List<ManutencaoEquipamentoResponseDTO> listarPorEquipamento(UUID equipamentoId) {
@@ -66,8 +68,9 @@ public class ManutencaoEquipamentoService {
                 .sorted(Comparator.comparing(ManutencaoEquipamento::getDataAbertura,
                         Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
+        LocalDate hoje = PrazoManutencao.hoje(clock);
         return java.util.stream.Stream.concat(agendadas.stream(), demais.stream())
-                .map(ManutencaoEquipamentoResponseDTO::new)
+                .map(m -> new ManutencaoEquipamentoResponseDTO(m, hoje))
                 .toList();
     }
 
@@ -96,7 +99,10 @@ public class ManutencaoEquipamentoService {
         manutencao.setStatus(StatusManutencao.ABERTA);
         manutencao.setDataAbertura(dto.getDataAbertura());
         manutencao.setEquipamentoParado(dto.isEquipamentoParado());
-        manutencao.setDescricaoProblema(textoOuNulo(dto.getDescricaoProblema()));
+        // Só sobrescreve se vier texto: não apaga o problema descrito ao agendar.
+        if (textoOuNulo(dto.getDescricaoProblema()) != null) {
+            manutencao.setDescricaoProblema(textoOuNulo(dto.getDescricaoProblema()));
+        }
         return salvar(manutencao, equipamento);
     }
 
@@ -237,7 +243,7 @@ public class ManutencaoEquipamentoService {
         ManutencaoEquipamento salva = manutencaoRepository.saveAndFlush(manutencao);
         recalcularSituacao(equipamento);
         equipamentoRepository.save(equipamento);
-        return new ManutencaoEquipamentoResponseDTO(salva);
+        return new ManutencaoEquipamentoResponseDTO(salva, PrazoManutencao.hoje(clock));
     }
 
     // Situação automática: parado enquanto existir QUALQUER manutenção aberta que o deixe parado.

@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -20,8 +21,10 @@ import com.sgl.dto.request.InicioManutencaoRequestDTO;
 import com.sgl.dto.request.ManutencaoEquipamentoRequestDTO;
 import com.sgl.dto.request.ReagendamentoManutencaoRequestDTO;
 import com.sgl.dto.response.ManutencaoEquipamentoResponseDTO;
+import com.sgl.dto.response.PainelManutencoesResponseDTO;
 import com.sgl.exception.ApiError;
 import com.sgl.service.ManutencaoEquipamentoService;
+import com.sgl.service.PainelManutencaoService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -39,6 +42,7 @@ import lombok.RequiredArgsConstructor;
 public class ManutencaoEquipamentoController {
 
     private final ManutencaoEquipamentoService manutencaoService;
+    private final PainelManutencaoService painelService;
 
     @Operation(summary = "Listar manutenções do equipamento", description = "Histórico do equipamento, da mais recente para a mais antiga.")
     @ApiResponses({@ApiResponse(responseCode = "200", description = "Manutenções listadas", useReturnTypeSchema = true), @ApiResponse(responseCode = "404", description = "Equipamento não encontrado", content = @Content(schema = @Schema(implementation = ApiError.class)))})
@@ -62,14 +66,14 @@ public class ManutencaoEquipamentoController {
     }
 
     @Operation(summary = "Concluir manutenção", description = "Conclui uma manutenção aberta ou agendada; o equipamento volta a EM_USO se não restar outra aberta que o deixe parado.")
-    @ApiResponses({@ApiResponse(responseCode = "200", description = "Manutenção concluída", useReturnTypeSchema = true), @ApiResponse(responseCode = "400", description = "Dados inválidos ou manutenção não está aberta", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "403", description = "Sem permissão no laboratório", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "404", description = "Manutenção não encontrada", content = @Content(schema = @Schema(implementation = ApiError.class)))})
+    @ApiResponses({@ApiResponse(responseCode = "200", description = "Manutenção concluída", useReturnTypeSchema = true), @ApiResponse(responseCode = "400", description = "Dados inválidos ou manutenção não está aberta nem agendada", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "403", description = "Sem permissão no laboratório", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "404", description = "Manutenção não encontrada", content = @Content(schema = @Schema(implementation = ApiError.class)))})
     @PostMapping("/manutencoes-equipamento/{id}/conclusao")
     public ResponseEntity<ManutencaoEquipamentoResponseDTO> concluir(@PathVariable UUID id, @Valid @RequestBody ConclusaoManutencaoRequestDTO dto) {
         return ResponseEntity.ok(manutencaoService.concluir(id, dto));
     }
 
     @Operation(summary = "Cancelar manutenção", description = "Cancela uma manutenção aberta ou agendada, com motivo; se for de plano ativo, gera a próxima.")
-    @ApiResponses({@ApiResponse(responseCode = "200", description = "Manutenção cancelada", useReturnTypeSchema = true), @ApiResponse(responseCode = "400", description = "Dados inválidos ou manutenção não está aberta", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "403", description = "Sem permissão no laboratório", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "404", description = "Manutenção não encontrada", content = @Content(schema = @Schema(implementation = ApiError.class)))})
+    @ApiResponses({@ApiResponse(responseCode = "200", description = "Manutenção cancelada", useReturnTypeSchema = true), @ApiResponse(responseCode = "400", description = "Dados inválidos ou manutenção não está aberta nem agendada", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "403", description = "Sem permissão no laboratório", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "404", description = "Manutenção não encontrada", content = @Content(schema = @Schema(implementation = ApiError.class)))})
     @PostMapping("/manutencoes-equipamento/{id}/cancelamento")
     public ResponseEntity<ManutencaoEquipamentoResponseDTO> cancelar(@PathVariable UUID id, @Valid @RequestBody CancelamentoManutencaoRequestDTO dto) {
         return ResponseEntity.ok(manutencaoService.cancelar(id, dto));
@@ -94,5 +98,12 @@ public class ManutencaoEquipamentoController {
     @PostMapping("/manutencoes-equipamento/{id}/reagendamento")
     public ResponseEntity<ManutencaoEquipamentoResponseDTO> reagendar(@PathVariable UUID id, @Valid @RequestBody ReagendamentoManutencaoRequestDTO dto) {
         return ResponseEntity.ok(manutencaoService.reagendar(id, dto));
+    }
+
+    @Operation(summary = "Painel de manutenções", description = "Manutenções atrasadas e próximas do vencimento, no escopo do usuário (gestão: unidade inteira; responsável: seus laboratórios).")
+    @ApiResponses({@ApiResponse(responseCode = "200", description = "Painel montado", useReturnTypeSchema = true)})
+    @GetMapping("/manutencoes-equipamento/painel")
+    public ResponseEntity<PainelManutencoesResponseDTO> painel(@RequestParam(required = false) UUID laboratorioId) {
+        return ResponseEntity.ok(painelService.montar(laboratorioId));
     }
 }
