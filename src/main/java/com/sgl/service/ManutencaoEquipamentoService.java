@@ -59,19 +59,27 @@ public class ManutencaoEquipamentoService {
         // Agendadas primeiro (a mais próxima no topo); depois o histórico, da mais recente para a mais antiga.
         // A agendada ainda não tem dataAbertura, por isso a ordenação é feita aqui e não na consulta.
         List<ManutencaoEquipamento> agendadas = todas.stream()
-                .filter(m -> m.getStatus() == StatusManutencao.AGENDADA)
+                .filter(ManutencaoEquipamentoService::pendente)
                 .sorted(Comparator.comparing(ManutencaoEquipamento::getDataPrevista,
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
+        // Demais (inclusive AGENDADA já cancelada): pela data em que "aconteceram" = abertura ou, na falta,
+        // a data prevista; mais recente primeiro, nulos por último. sorted() é estável: empates mantêm a ordem da consulta.
         List<ManutencaoEquipamento> demais = todas.stream()
-                .filter(m -> m.getStatus() != StatusManutencao.AGENDADA)
-                .sorted(Comparator.comparing(ManutencaoEquipamento::getDataAbertura,
+                .filter(m -> !pendente(m))
+                .sorted(Comparator.comparing(
+                        (ManutencaoEquipamento m) -> m.getDataAbertura() != null ? m.getDataAbertura() : m.getDataPrevista(),
                         Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
         LocalDate hoje = PrazoManutencao.hoje(clock);
         return java.util.stream.Stream.concat(agendadas.stream(), demais.stream())
                 .map(m -> new ManutencaoEquipamentoResponseDTO(m, hoje))
                 .toList();
+    }
+
+    /** Agendada que ainda vale (não foi cancelada): é a que fica no topo da lista. */
+    private static boolean pendente(ManutencaoEquipamento m) {
+        return m.getStatus() == StatusManutencao.AGENDADA;
     }
 
     @Transactional
@@ -150,14 +158,25 @@ public class ManutencaoEquipamentoService {
             throw new BusinessRuleException("Manutenção agendada: use iniciar, reagendar ou cancelar.");
         }
 
+        // Manutenção de plano mantém o tipo do plano: um tipo diferente vindo no PUT é ignorado.
+        var tipoDoPlano = manutencao.getPlano() != null ? manutencao.getTipo() : null;
         preencher(manutencao, dto);
+        if (tipoDoPlano != null) {
+            manutencao.setTipo(tipoDoPlano);
+        }
         // Informar a data de conclusão numa manutenção aberta equivale a concluí-la.
-        if (manutencao.getStatus() == StatusManutencao.ABERTA && dto.getDataConclusao() != null) {
+        boolean concluiu = manutencao.getStatus() == StatusManutencao.ABERTA && dto.getDataConclusao() != null;
+        if (concluiu) {
             manutencao.setStatus(StatusManutencao.CONCLUIDA);
         }
         validarConclusao(manutencao);
 
-        return salvar(manutencao, equipamento);
+        ManutencaoEquipamentoResponseDTO resposta = salvar(manutencao, equipamento);
+        // Concluir por aqui também mantém o plano vivo: agenda a próxima a partir da conclusão real.
+        if (concluiu) {
+            gerarProximaSeCabivel(manutencao, manutencao.getDataConclusao());
+        }
+        return resposta;
     }
 
     @Transactional

@@ -284,6 +284,11 @@ public class RestExceptionHandler {
             mensagem = "Um campo de texto ultrapassou o tamanho permitido. "
                     + "Revise os campos preenchidos.";
             codigo = "CAMPO_TEXTO_EXTENSO";
+        } else if ("23505".equals(estado) && "uk_manutencao_agendada_por_plano".equals(nomeDaConstraint(ex))) {
+            // Corrida: duas requisições tentaram criar a segunda AGENDADA do mesmo plano.
+            status = HttpStatus.CONFLICT;
+            mensagem = "Este plano já tem uma manutenção agendada; recarregue a página.";
+            codigo = "PLANO_JA_AGENDADO";
         } else if ("23505".equals(estado)) {
             status = HttpStatus.CONFLICT;
             mensagem = "Já existe um registro com o mesmo valor em um campo único. "
@@ -313,6 +318,12 @@ public class RestExceptionHandler {
                 estado == null ? "desconhecido" : estado, codigo, request.getRequestURI());
         return buildResponse(status, "Dados inválidos ou conflitantes", mensagem,
                 request.getRequestURI(), codigo);
+    }
+
+    /** Nome da constraint violada (só o nome, nunca valores); "desconhecida" se o Hibernate não informar. */
+    private static String nomeDaConstraint(DataIntegrityViolationException e) {
+        return e.getCause() instanceof org.hibernate.exception.ConstraintViolationException cve
+                && cve.getConstraintName() != null ? cve.getConstraintName() : "desconhecida";
     }
 
     private String identificarSqlState(Throwable erro) {

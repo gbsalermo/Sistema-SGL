@@ -705,6 +705,63 @@ class ManutencaoEquipamentoServiceTest {
     }
 
     @Test
+    void atualizarComConclusaoDePlanoAtivoGeraProxima() {
+        PlanoManutencaoEquipamento plano = plano(6, true);
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.ABERTA, plano);
+        m.setDataAbertura(LocalDate.of(2026, 11, 5));
+        usuarioEncontrado();
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        when(manutencaoRepository.existsByPlanoIdAndStatus(30L, StatusManutencao.AGENDADA)).thenReturn(false);
+        ManutencaoEquipamentoRequestDTO dto = requestAberta(false);
+        dto.setDataAbertura(LocalDate.of(2026, 11, 5));
+        dto.setDataConclusao(LocalDate.of(2026, 11, 10));
+        dto.setServicoRealizado("Calibrado");
+
+        service.atualizar(MANUT_ID, dto);
+
+        ManutencaoEquipamento proxima = gravadas(2).get(1);
+        assertEquals(StatusManutencao.CONCLUIDA, m.getStatus());
+        assertEquals(StatusManutencao.AGENDADA, proxima.getStatus());
+        assertEquals(LocalDate.of(2027, 5, 10), proxima.getDataPrevista());
+    }
+
+    @Test
+    void atualizarManutencaoDePlanoNaoTrocaTipo() {
+        PlanoManutencaoEquipamento plano = plano(6, true);
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.ABERTA, plano);
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        ManutencaoEquipamentoRequestDTO dto = requestAberta(false);
+        dto.setTipo(TipoManutencao.CORRETIVA);
+
+        service.atualizar(MANUT_ID, dto);
+
+        assertEquals(TipoManutencao.CALIBRACAO, m.getTipo());
+    }
+
+    @Test
+    void listarPoeCanceladaAgendadaNoHistoricoPelaDataPrevista() {
+        equipamentoEncontrado();
+        ManutencaoEquipamento pendente = ManutencaoEquipamento.builder().publicId(UUID.randomUUID()).equipamento(equipamento).laboratorio(laboratorio)
+                .status(StatusManutencao.AGENDADA).dataPrevista(LocalDate.of(2027, 1, 1)).build();
+        ManutencaoEquipamento canceladaRecente = ManutencaoEquipamento.builder().publicId(UUID.randomUUID()).equipamento(equipamento).laboratorio(laboratorio)
+                .status(StatusManutencao.CANCELADA).dataPrevista(LocalDate.of(2026, 11, 15)).build();
+        ManutencaoEquipamento concluidaAntiga = ManutencaoEquipamento.builder().publicId(UUID.randomUUID()).equipamento(equipamento).laboratorio(laboratorio)
+                .status(StatusManutencao.CONCLUIDA).dataAbertura(LocalDate.of(2026, 10, 1)).build();
+        ManutencaoEquipamento concluidaNova = ManutencaoEquipamento.builder().publicId(UUID.randomUUID()).equipamento(equipamento).laboratorio(laboratorio)
+                .status(StatusManutencao.CONCLUIDA).dataAbertura(LocalDate.of(2026, 11, 20)).build();
+        when(manutencaoRepository.findByEquipamentoIdOrderByDataAberturaDescCriadoEmDesc(10L))
+                .thenReturn(List.of(concluidaAntiga, canceladaRecente, concluidaNova, pendente));
+
+        List<ManutencaoEquipamentoResponseDTO> lista = service.listarPorEquipamento(EQUIP_ID);
+
+        assertEquals(List.of(pendente.getPublicId(), concluidaNova.getPublicId(),
+                canceladaRecente.getPublicId(), concluidaAntiga.getPublicId()),
+                lista.stream().map(ManutencaoEquipamentoResponseDTO::getId).toList());
+    }
+
+    @Test
     void listarPoeAgendadasPrimeiro() {
         equipamentoEncontrado();
         ManutencaoEquipamento concluida = ManutencaoEquipamento.builder().publicId(UUID.randomUUID()).equipamento(equipamento).laboratorio(laboratorio)

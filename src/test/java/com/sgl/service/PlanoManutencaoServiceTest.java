@@ -319,6 +319,28 @@ class PlanoManutencaoServiceTest {
         verify(manutencaoRepository, never()).saveAndFlush(any());
     }
 
+    // ---------- sem permissão de gerir ----------
+
+    @Test
+    void semPermissaoNaoAtualizaNemSuspendeNemReativa() {
+        PlanoManutencaoEquipamento p = plano(true);
+        planoEncontrado(p);
+        doThrow(new AccessDeniedException("negado")).when(acessoPolicy).exigirPodeGerir(laboratorio);
+        PlanoManutencaoRequestDTO dto = request(TipoManutencao.PREVENTIVA, LocalDate.now().plusDays(5));
+        ReativacaoPlanoRequestDTO reativacao = new ReativacaoPlanoRequestDTO();
+        reativacao.setProximaDataPrevista(LocalDate.now().plusDays(5));
+
+        assertThrows(AccessDeniedException.class, () -> service.atualizar(PLANO_ID, dto));
+        assertThrows(AccessDeniedException.class, () -> service.desativar(PLANO_ID));
+        assertThrows(AccessDeniedException.class, () -> service.reativar(PLANO_ID, reativacao));
+
+        // Nada foi gravado e o plano continua como estava.
+        assertEquals(true, p.isAtivo());
+        verify(planoRepository, never()).saveAndFlush(any());
+        verify(manutencaoRepository, never()).saveAndFlush(any());
+        verify(manutencaoRepository, never()).save(any());
+    }
+
     // ---------- tenant ----------
 
     @Test
