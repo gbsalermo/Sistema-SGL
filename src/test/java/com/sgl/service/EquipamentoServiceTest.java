@@ -8,10 +8,14 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -38,6 +42,10 @@ import com.sgl.model.enums.SituacaoEquipamento;
 import com.sgl.model.enums.StatusManutencao;
 import com.sgl.repository.EquipamentoRepository;
 import com.sgl.repository.LaboratorioRepository;
+import com.sgl.repository.PlanoManutencaoEquipamentoRepository;
+import com.sgl.model.PlanoManutencaoEquipamento;
+import com.sgl.model.enums.TipoManutencao;
+import java.util.List;
 import com.sgl.repository.ManutencaoEquipamentoRepository;
 import com.sgl.repository.UsuarioRepository;
 import com.sgl.tenant.TenantContext;
@@ -63,13 +71,14 @@ class EquipamentoServiceTest {
     @Mock
     private ManutencaoEquipamentoRepository manutencaoRepository;
     @Mock
+    private PlanoManutencaoEquipamentoRepository planoRepository;
+    @Mock
     private LaboratorioRepository laboratorioRepository;
     @Mock
     private UsuarioRepository usuarioRepository;
     @Mock
     private AcessoLaboratorioPolicy acessoPolicy;
 
-    @InjectMocks
     private EquipamentoService service;
 
     private Laboratorio laboratorio;
@@ -78,6 +87,10 @@ class EquipamentoServiceTest {
     @BeforeEach
     void setUp() {
         TenantContext.definir(UNIDADE_ID);
+        // "Hoje" fixo em 2026-11-30 para o cálculo do prazo ser previsível.
+        Clock clock = Clock.fixed(Instant.parse("2026-11-30T12:00:00Z"), ZoneOffset.UTC);
+        service = new EquipamentoService(equipamentoRepository, manutencaoRepository, planoRepository,
+                laboratorioRepository, usuarioRepository, acessoPolicy, clock);
         Unidade unidade = new Unidade();
         unidade.setPublicId(UNIDADE_ID);
         laboratorio = new Laboratorio();
@@ -313,5 +326,65 @@ class EquipamentoServiceTest {
 
         assertEquals("Equipamento com manutenções registradas não pode ser excluído; use a baixa.", ex.getMessage());
         verify(equipamentoRepository, never()).delete(any(Equipamento.class));
+    }
+
+    @Test
+    void baixaDesativaPlanosECancelaAgendadas() {
+        equipamentoExiste();
+        when(manutencaoRepository.existsByEquipamentoIdAndStatus(10L, StatusManutencao.ABERTA)).thenReturn(false);
+        when(equipamentoRepository.save(any(Equipamento.class))).thenAnswer(i -> i.getArgument(0));
+        PlanoManutencaoEquipamento plano = PlanoManutencaoEquipamento.builder()
+                .id(30L).equipamento(equipamento).tipo(TipoManutencao.CALIBRACAO)
+                .periodicidadeMeses((short) 12).ativo(true).build();
+        ManutencaoEquipamento agendada = ManutencaoEquipamento.builder()
+                .status(StatusManutencao.AGENDADA).dataPrevista(LocalDate.of(2027, 1, 1)).build();
+        when(planoRepository.findByEquipamentoIdAndAtivoTrue(10L)).thenReturn(List.of(plano));
+        when(manutencaoRepository.findByEquipamentoIdAndStatus(10L, StatusManutencao.AGENDADA))
+                .thenReturn(List.of(agendada));
+        BaixaEquipamentoRequestDTO dto = new BaixaEquipamentoRequestDTO();
+        dto.setDataBaixa(LocalDate.now());
+        dto.setMotivo("Obsoleto");
+
+        service.baixar(EQUIP_ID, dto);
+
+        assertEquals(false, plano.isAtivo());
+        assertEquals(StatusManutencao.CANCELADA, agendada.getStatus());
+        assertEquals("Equipamento baixado.", agendada.getMotivoCancelamento());
+        verify(planoRepository).save(plano);
+        verify(manutencaoRepository).save(agendada);
+    }
+
+    private ManutencaoEquipamento pendente(Equipamento e, String data, StatusManutencao status) {
+        return ManutencaoEquipamento.builder().id(30L).publicId(UUID.randomUUID()).equipamento(e)
+                .laboratorio(laboratorio).tipo(TipoManutencao.PREVENTIVA).status(status)
+                .dataPrevista(LocalDate.parse(data)).build();
+    }
+
+    @Test
+    void listarPorLaboratorioTrazProximaDataESituacao() {
+        when(equipamentoRepository.findByLaboratorioPublicIdAndLaboratorioUnidadePublicIdOrderByNomeAsc(
+                LAB_ID, UNIDADE_ID)).thenReturn(List.of(equipamento));
+        // Dois pendentes: um atrasado (29/11) e um distante. Vale a menor data e a pior situação.
+        when(manutencaoRepository.findAgendaPendente(UNIDADE_ID, LAB_ID,
+                List.of(StatusManutencao.AGENDADA, StatusManutencao.ABERTA)))
+                .thenReturn(List.of(pendente(equipamento, "2026-11-29", StatusManutencao.AGENDADA),
+                        pendente(equipamento, "2027-06-01", StatusManutencao.AGENDADA)));
+
+        EquipamentoResponseDTO r = service.listarPorLaboratorio(LAB_ID).get(0);
+
+        assertEquals(LocalDate.parse("2026-11-29"), r.getProximaDataPrevista());
+        assertEquals(com.sgl.model.enums.SituacaoPrazo.ATRASADA, r.getSituacaoPrazo());
+    }
+
+    @Test
+    void listarPorLaboratorioFazUmaUnicaConsultaDaAgenda() {
+        Equipamento outro = Equipamento.builder().id(11L).publicId(UUID.randomUUID())
+                .laboratorio(laboratorio).nome("Centrífuga").build();
+        when(equipamentoRepository.findByLaboratorioPublicIdAndLaboratorioUnidadePublicIdOrderByNomeAsc(
+                LAB_ID, UNIDADE_ID)).thenReturn(List.of(equipamento, outro));
+
+        service.listarPorLaboratorio(LAB_ID);
+
+        verify(manutencaoRepository, times(1)).findAgendaPendente(eq(UNIDADE_ID), eq(LAB_ID), any());
     }
 }

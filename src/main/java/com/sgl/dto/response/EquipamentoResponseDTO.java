@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.sgl.model.Equipamento;
 import com.sgl.model.enums.SituacaoEquipamento;
+import com.sgl.model.enums.SituacaoPrazo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -31,6 +32,12 @@ public class EquipamentoResponseDTO implements Serializable {
     private String observacao;
     private LocalDate dataBaixa;
     private String motivoBaixa;
+
+    @Schema(description = "Menor data prevista entre as manutenções agendadas/abertas; nula se não houver.")
+    private LocalDate proximaDataPrevista;
+
+    @Schema(description = "Pior situação de prazo entre as manutenções agendadas/abertas; nula se não houver.")
+    private SituacaoPrazo situacaoPrazo;
 
     /** Converte a entidade; só expõe publicIds, nunca o id numérico. */
     public EquipamentoResponseDTO(Equipamento e) {

@@ -9,6 +9,8 @@ import java.util.UUID;
 
 import com.sgl.model.ManutencaoEquipamento;
 import com.sgl.model.enums.ExecutorManutencao;
+import com.sgl.model.enums.SituacaoPrazo;
+import com.sgl.service.PrazoManutencao;
 import com.sgl.model.enums.StatusManutencao;
 import com.sgl.model.enums.TipoManutencao;
 
@@ -47,6 +49,19 @@ public class ManutencaoEquipamentoResponseDTO implements Serializable {
     @Schema(description = "Dias em que o equipamento ficou parado; só existe quando parou e a manutenção já foi concluída.")
     private Long diasParado;
 
+    @Schema(description = "Plano de manutenção que originou esta manutenção; nulo quando é avulsa.")
+    private UUID planoId;
+
+    @Schema(description = "Situação do prazo (NO_PRAZO, PROXIMA ou ATRASADA); nula quando não está agendada/aberta.")
+    private SituacaoPrazo situacaoPrazo;
+
+    /** Converte a entidade e já calcula o prazo em relação a {@code hoje}. */
+    public ManutencaoEquipamentoResponseDTO(ManutencaoEquipamento m, LocalDate hoje) {
+        this(m);
+        this.situacaoPrazo = PrazoManutencao.calcular(
+                m.getStatus(), m.getDataPrevista(), PrazoManutencao.antecedenciaDe(m), hoje);
+    }
+
     /** Converte a entidade; só expõe publicIds, nunca o id numérico. */
     public ManutencaoEquipamentoResponseDTO(ManutencaoEquipamento m) {
         this.id = m.getPublicId();
@@ -67,6 +82,7 @@ public class ManutencaoEquipamentoResponseDTO implements Serializable {
         this.custo = m.getCusto();
         this.motivoCancelamento = m.getMotivoCancelamento();
         this.registradoPorNome = m.getRegistradoPor() != null ? m.getRegistradoPor().getNome() : null;
+        this.planoId = m.getPlano() != null ? m.getPlano().getPublicId() : null;
         this.criadoEm = m.getCriadoEm();
         this.atualizadoEm = m.getAtualizadoEm();
         if (m.isEquipamentoParado() && m.getStatus() == StatusManutencao.CONCLUIDA

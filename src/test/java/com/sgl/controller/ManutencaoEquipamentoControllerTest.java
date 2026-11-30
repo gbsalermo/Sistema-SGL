@@ -3,10 +3,12 @@ package com.sgl.controller;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -24,7 +26,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sgl.config.SecurityConfig;
 import com.sgl.dto.response.ManutencaoEquipamentoResponseDTO;
 import com.sgl.model.enums.StatusManutencao;
+import com.sgl.dto.response.PainelManutencoesResponseDTO;
 import com.sgl.service.ManutencaoEquipamentoService;
+import com.sgl.service.PainelManutencaoService;
 
 /**
  * Teste de fatia web de {@link ManutencaoEquipamentoController}: só roteamento, serialização e
@@ -52,6 +56,9 @@ class ManutencaoEquipamentoControllerTest {
 
     @MockitoBean
     private ManutencaoEquipamentoService manutencaoService;
+
+    @MockitoBean
+    private PainelManutencaoService painelService;
 
     @Test
     void postSemTipoRetorna400() throws Exception {
@@ -116,5 +123,61 @@ class ManutencaoEquipamentoControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void agendamentoComDataPrevistaPassadaRetorna400() throws Exception {
+        String ontem = java.time.LocalDate.now().minusDays(1).toString();
+        mockMvc.perform(post("/api/v1/equipamentos/" + EQUIP_ID + "/agendamentos")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"tipo\":\"PREVENTIVA\",\"dataPrevista\":\"" + ontem + "\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void inicioComDataAberturaFuturaRetorna400() throws Exception {
+        String amanha = java.time.LocalDate.now().plusDays(1).toString();
+        mockMvc.perform(post("/api/v1/manutencoes-equipamento/" + MANUT_ID + "/inicio")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dataAbertura\":\"" + amanha + "\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void reagendamentoValidoRetorna200() throws Exception {
+        ManutencaoEquipamentoResponseDTO resposta = new ManutencaoEquipamentoResponseDTO();
+        resposta.setId(MANUT_ID);
+        resposta.setStatus(StatusManutencao.AGENDADA);
+        when(manutencaoService.reagendar(eq(MANUT_ID), any())).thenReturn(resposta);
+        String futura = java.time.LocalDate.now().plusDays(10).toString();
+
+        mockMvc.perform(post("/api/v1/manutencoes-equipamento/" + MANUT_ID + "/reagendamento")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dataPrevista\":\"" + futura + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AGENDADA"));
+    }
+
+    @Test
+    void agendamentoValidoRetorna201() throws Exception {
+        ManutencaoEquipamentoResponseDTO resposta = new ManutencaoEquipamentoResponseDTO();
+        resposta.setId(MANUT_ID);
+        when(manutencaoService.agendar(eq(EQUIP_ID), any())).thenReturn(resposta);
+        String futura = java.time.LocalDate.now().plusDays(10).toString();
+
+        mockMvc.perform(post("/api/v1/equipamentos/" + EQUIP_ID + "/agendamentos")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"tipo\":\"PREVENTIVA\",\"dataPrevista\":\"" + futura + "\"}"))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void getPainelRetorna200ComAtrasadasEProximas() throws Exception {
+        when(painelService.montar(null)).thenReturn(new PainelManutencoesResponseDTO(List.of(), List.of()));
+
+        mockMvc.perform(get("/api/v1/manutencoes-equipamento/painel"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.atrasadas").isArray())
+                .andExpect(jsonPath("$.proximas").isArray());
     }
 }
