@@ -26,6 +26,10 @@ public class ConclusaoManutencaoRequestDTO implements Serializable {
     @PastOrPresent(message = "dataConclusao não pode ser futura")
     private LocalDate dataConclusao;
 
+    @Schema(description = "Data em que a manutenção começou. Só vale ao concluir uma AGENDADA; se omitida, usa a dataConclusao.")
+    @PastOrPresent(message = "dataAbertura não pode ser futura")
+    private LocalDate dataAbertura;
+
     @Schema(description = "O que foi feito.")
     @NotBlank(message = "servicoRealizado é obrigatório")
     private String servicoRealizado;

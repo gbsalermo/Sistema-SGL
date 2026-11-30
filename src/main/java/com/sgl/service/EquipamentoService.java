@@ -18,6 +18,7 @@ import com.sgl.model.enums.SituacaoEquipamento;
 import com.sgl.model.enums.StatusManutencao;
 import com.sgl.repository.EquipamentoRepository;
 import com.sgl.repository.LaboratorioRepository;
+import com.sgl.repository.PlanoManutencaoEquipamentoRepository;
 import com.sgl.repository.ManutencaoEquipamentoRepository;
 import com.sgl.repository.UsuarioRepository;
 import com.sgl.security.CurrentUser;
@@ -38,6 +39,7 @@ public class EquipamentoService {
 
     private final EquipamentoRepository equipamentoRepository;
     private final ManutencaoEquipamentoRepository manutencaoRepository;
+    private final PlanoManutencaoEquipamentoRepository planoRepository;
     private final LaboratorioRepository laboratorioRepository;
     private final UsuarioRepository usuarioRepository;
     private final AcessoLaboratorioPolicy acessoPolicy;
@@ -128,6 +130,18 @@ public class EquipamentoService {
         if (ultimaData != null && dto.getDataBaixa().isBefore(ultimaData)) {
             throw new BusinessRuleException("A data de baixa não pode ser anterior à última manutenção registrada.");
         }
+
+        // Equipamento baixado não tem mais agenda: suspende os planos e cancela os agendamentos.
+        planoRepository.findByEquipamentoIdAndAtivoTrue(equipamento.getId()).forEach(plano -> {
+            plano.setAtivo(false);
+            planoRepository.save(plano);
+        });
+        manutencaoRepository.findByEquipamentoIdAndStatus(equipamento.getId(), StatusManutencao.AGENDADA)
+                .forEach(agendada -> {
+                    agendada.setStatus(StatusManutencao.CANCELADA);
+                    agendada.setMotivoCancelamento("Equipamento baixado.");
+                    manutencaoRepository.save(agendada);
+                });
 
         equipamento.setSituacao(SituacaoEquipamento.INATIVO);
         equipamento.setDataBaixa(dto.getDataBaixa());

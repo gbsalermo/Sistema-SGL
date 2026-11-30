@@ -124,16 +124,7 @@ public class PlanoManutencaoService {
 
     /** Cria a manutenção AGENDADA do plano: laboratório de hoje, usuário da sessão, sem parar o equipamento. */
     private ManutencaoEquipamento gerarAgendada(PlanoManutencaoEquipamento plano, LocalDate dataPrevista) {
-        ManutencaoEquipamento m = new ManutencaoEquipamento();
-        m.setPublicId(UUID.randomUUID());
-        m.setEquipamento(plano.getEquipamento());
-        m.setLaboratorio(plano.getEquipamento().getLaboratorio());
-        m.setPlano(plano);
-        m.setTipo(plano.getTipo());
-        m.setStatus(StatusManutencao.AGENDADA);
-        m.setDataPrevista(dataPrevista);
-        m.setEquipamentoParado(false);
-        m.setRegistradoPor(usuarioDaSessao());
+        ManutencaoEquipamento m = AgendamentoManutencao.doPlano(plano, dataPrevista, usuarioDaSessao());
         return manutencaoRepository.saveAndFlush(m);
     }
 

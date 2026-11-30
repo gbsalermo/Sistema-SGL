@@ -1,19 +1,25 @@
 package com.sgl.service;
 
+import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.sgl.dto.request.AgendamentoManutencaoRequestDTO;
 import com.sgl.dto.request.CancelamentoManutencaoRequestDTO;
 import com.sgl.dto.request.ConclusaoManutencaoRequestDTO;
+import com.sgl.dto.request.InicioManutencaoRequestDTO;
 import com.sgl.dto.request.ManutencaoEquipamentoRequestDTO;
+import com.sgl.dto.request.ReagendamentoManutencaoRequestDTO;
 import com.sgl.dto.response.ManutencaoEquipamentoResponseDTO;
 import com.sgl.exception.BusinessRuleException;
 import com.sgl.exception.ResourceNotFoundException;
 import com.sgl.model.Equipamento;
 import com.sgl.model.ManutencaoEquipamento;
+import com.sgl.model.PlanoManutencaoEquipamento;
 import com.sgl.model.Usuario;
 import com.sgl.model.enums.SituacaoEquipamento;
 import com.sgl.model.enums.StatusManutencao;
@@ -46,10 +52,63 @@ public class ManutencaoEquipamentoService {
     public List<ManutencaoEquipamentoResponseDTO> listarPorEquipamento(UUID equipamentoId) {
         // buscarEntidade já limita à unidade atual (404 para equipamento de outra unidade).
         Equipamento equipamento = equipamentoService.buscarEntidade(equipamentoId);
-        return manutencaoRepository.findByEquipamentoIdOrderByDataAberturaDescCriadoEmDesc(equipamento.getId())
-                .stream()
+        List<ManutencaoEquipamento> todas = manutencaoRepository
+                .findByEquipamentoIdOrderByDataAberturaDescCriadoEmDesc(equipamento.getId());
+        // Agendadas primeiro (a mais próxima no topo); depois o histórico, da mais recente para a mais antiga.
+        // A agendada ainda não tem dataAbertura, por isso a ordenação é feita aqui e não na consulta.
+        List<ManutencaoEquipamento> agendadas = todas.stream()
+                .filter(m -> m.getStatus() == StatusManutencao.AGENDADA)
+                .sorted(Comparator.comparing(ManutencaoEquipamento::getDataPrevista,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+        List<ManutencaoEquipamento> demais = todas.stream()
+                .filter(m -> m.getStatus() != StatusManutencao.AGENDADA)
+                .sorted(Comparator.comparing(ManutencaoEquipamento::getDataAbertura,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+        return java.util.stream.Stream.concat(agendadas.stream(), demais.stream())
                 .map(ManutencaoEquipamentoResponseDTO::new)
                 .toList();
+    }
+
+    @Transactional
+    public ManutencaoEquipamentoResponseDTO agendar(UUID equipamentoId, AgendamentoManutencaoRequestDTO dto) {
+        Equipamento equipamento = equipamentoService.buscarEntidade(equipamentoId);
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+        if (equipamento.getSituacao() == SituacaoEquipamento.INATIVO) {
+            throw new BusinessRuleException("Equipamento baixado não pode receber manutenção.");
+        }
+
+        ManutencaoEquipamento agendada = AgendamentoManutencao.avulsa(
+                equipamento, dto.getTipo(), dto.getDataPrevista(), usuarioDaSessao());
+        agendada.setDescricaoProblema(textoOuNulo(dto.getDescricaoProblema()));
+        return salvar(agendada, equipamento);
+    }
+
+    /** AGENDADA -> ABERTA: a manutenção começou. A dataPrevista fica, para o prazo continuar valendo. */
+    @Transactional
+    public ManutencaoEquipamentoResponseDTO iniciar(UUID manutencaoId, InicioManutencaoRequestDTO dto) {
+        ManutencaoEquipamento manutencao = buscarManutencao(manutencaoId);
+        Equipamento equipamento = manutencao.getEquipamento();
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+        exigirAgendada(manutencao, "iniciada");
+
+        manutencao.setStatus(StatusManutencao.ABERTA);
+        manutencao.setDataAbertura(dto.getDataAbertura());
+        manutencao.setEquipamentoParado(dto.isEquipamentoParado());
+        manutencao.setDescricaoProblema(textoOuNulo(dto.getDescricaoProblema()));
+        return salvar(manutencao, equipamento);
+    }
+
+    @Transactional
+    public ManutencaoEquipamentoResponseDTO reagendar(UUID manutencaoId, ReagendamentoManutencaoRequestDTO dto) {
+        ManutencaoEquipamento manutencao = buscarManutencao(manutencaoId);
+        Equipamento equipamento = manutencao.getEquipamento();
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+        exigirAgendada(manutencao, "reagendada");
+
+        manutencao.setDataPrevista(dto.getDataPrevista());
+        return salvar(manutencao, equipamento);
     }
 
     @Transactional
@@ -81,6 +140,9 @@ public class ManutencaoEquipamentoService {
         if (manutencao.getStatus() == StatusManutencao.CANCELADA) {
             throw new BusinessRuleException("Manutenção cancelada não pode ser editada.");
         }
+        if (manutencao.getStatus() == StatusManutencao.AGENDADA) {
+            throw new BusinessRuleException("Manutenção agendada: use iniciar, reagendar ou cancelar.");
+        }
 
         preencher(manutencao, dto);
         // Informar a data de conclusão numa manutenção aberta equivale a concluí-la.
@@ -97,8 +159,13 @@ public class ManutencaoEquipamentoService {
         ManutencaoEquipamento manutencao = buscarManutencao(manutencaoId);
         Equipamento equipamento = manutencao.getEquipamento();
         acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
-        exigirAberta(manutencao, "concluída");
+        exigirAbertaOuAgendada(manutencao, "concluída");
 
+        // Concluir direto uma AGENDADA: ela ainda não tem abertura, então usa a informada
+        // ou, na falta, a própria data de conclusão (manutenção feita no mesmo dia).
+        if (manutencao.getStatus() == StatusManutencao.AGENDADA) {
+            manutencao.setDataAbertura(dto.getDataAbertura() != null ? dto.getDataAbertura() : dto.getDataConclusao());
+        }
         manutencao.setDataConclusao(dto.getDataConclusao());
         manutencao.setServicoRealizado(textoOuNulo(dto.getServicoRealizado()));
         // Campos opcionais: só sobrescreve o que veio preenchido.
@@ -120,7 +187,10 @@ public class ManutencaoEquipamentoService {
         manutencao.setStatus(StatusManutencao.CONCLUIDA);
         validarConclusao(manutencao);
 
-        return salvar(manutencao, equipamento);
+        ManutencaoEquipamentoResponseDTO resposta = salvar(manutencao, equipamento);
+        // Próxima data do plano = data REAL de conclusão + periodicidade.
+        gerarProximaSeCabivel(manutencao, manutencao.getDataConclusao());
+        return resposta;
     }
 
     @Transactional
@@ -128,12 +198,35 @@ public class ManutencaoEquipamentoService {
         ManutencaoEquipamento manutencao = buscarManutencao(manutencaoId);
         Equipamento equipamento = manutencao.getEquipamento();
         acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
-        exigirAberta(manutencao, "cancelada");
+        exigirAbertaOuAgendada(manutencao, "cancelada");
 
         manutencao.setStatus(StatusManutencao.CANCELADA);
         manutencao.setMotivoCancelamento(textoOuNulo(dto.getMotivo()));
 
-        return salvar(manutencao, equipamento);
+        ManutencaoEquipamentoResponseDTO resposta = salvar(manutencao, equipamento);
+        // Cancelar uma ocorrência do plano = "pular": a próxima sai da data que era a prevista
+        // (ou, sem ela, da abertura) + periodicidade.
+        LocalDate base = manutencao.getDataPrevista() != null ? manutencao.getDataPrevista() : manutencao.getDataAbertura();
+        gerarProximaSeCabivel(manutencao, base);
+        return resposta;
+    }
+
+    /**
+     * Cria a próxima AGENDADA do plano. Só cria se: a manutenção tem plano, o plano está ativo,
+     * o equipamento não foi baixado e o plano ainda não tem outra AGENDADA (nunca duas por plano).
+     */
+    private void gerarProximaSeCabivel(ManutencaoEquipamento origem, LocalDate base) {
+        PlanoManutencaoEquipamento plano = origem.getPlano();
+        Equipamento equipamento = origem.getEquipamento();
+        if (plano == null || !plano.isAtivo() || base == null
+                || equipamento.getSituacao() == SituacaoEquipamento.INATIVO) {
+            return;
+        }
+        if (manutencaoRepository.existsByPlanoIdAndStatus(plano.getId(), StatusManutencao.AGENDADA)) {
+            return;
+        }
+        LocalDate proxima = base.plusMonths(plano.getPeriodicidadeMeses());
+        manutencaoRepository.saveAndFlush(AgendamentoManutencao.doPlano(plano, proxima, usuarioDaSessao()));
     }
 
     /**
@@ -190,9 +283,15 @@ public class ManutencaoEquipamentoService {
         }
     }
 
-    private static void exigirAberta(ManutencaoEquipamento m, String acao) {
-        if (m.getStatus() != StatusManutencao.ABERTA) {
-            throw new BusinessRuleException("Somente manutenção aberta pode ser " + acao + ".");
+    private static void exigirAbertaOuAgendada(ManutencaoEquipamento m, String acao) {
+        if (m.getStatus() != StatusManutencao.ABERTA && m.getStatus() != StatusManutencao.AGENDADA) {
+            throw new BusinessRuleException("Somente manutenção aberta ou agendada pode ser " + acao + ".");
+        }
+    }
+
+    private static void exigirAgendada(ManutencaoEquipamento m, String acao) {
+        if (m.getStatus() != StatusManutencao.AGENDADA) {
+            throw new BusinessRuleException("Somente manutenção agendada pode ser " + acao + ".");
         }
     }
 

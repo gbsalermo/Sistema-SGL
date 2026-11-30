@@ -1,12 +1,14 @@
 package com.sgl.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -27,15 +29,19 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import com.sgl.dto.request.AgendamentoManutencaoRequestDTO;
 import com.sgl.dto.request.CancelamentoManutencaoRequestDTO;
 import com.sgl.dto.request.ConclusaoManutencaoRequestDTO;
+import com.sgl.dto.request.InicioManutencaoRequestDTO;
 import com.sgl.dto.request.ManutencaoEquipamentoRequestDTO;
+import com.sgl.dto.request.ReagendamentoManutencaoRequestDTO;
 import com.sgl.dto.response.ManutencaoEquipamentoResponseDTO;
 import com.sgl.exception.BusinessRuleException;
 import com.sgl.exception.ResourceNotFoundException;
 import com.sgl.model.Equipamento;
 import com.sgl.model.Laboratorio;
 import com.sgl.model.ManutencaoEquipamento;
+import com.sgl.model.PlanoManutencaoEquipamento;
 import com.sgl.model.Unidade;
 import com.sgl.model.Usuario;
 import com.sgl.model.enums.PapelSistema;
@@ -407,5 +413,309 @@ class ManutencaoEquipamentoServiceTest {
         TenantContext.limpar();
 
         assertThrows(BusinessRuleException.class, () -> service.cancelar(MANUT_ID, new CancelamentoManutencaoRequestDTO()));
+    }
+
+    // ---------- agenda (fase 2) ----------
+
+    private PlanoManutencaoEquipamento plano(int meses, boolean ativo) {
+        return PlanoManutencaoEquipamento.builder()
+                .id(30L).publicId(UUID.randomUUID()).equipamento(equipamento)
+                .tipo(TipoManutencao.CALIBRACAO).periodicidadeMeses((short) meses).ativo(ativo).build();
+    }
+
+    /** Manutenção de plano no status dado, já "achável" pelo publicId. */
+    private ManutencaoEquipamento manutencaoDePlano(StatusManutencao status, PlanoManutencaoEquipamento plano) {
+        ManutencaoEquipamento m = manutencaoExistente(status);
+        m.setPlano(plano);
+        m.setTipo(plano.getTipo());
+        m.setEquipamentoParado(false);
+        return m;
+    }
+
+    /** Todas as manutenções gravadas via saveAndFlush, na ordem das chamadas. */
+    private List<ManutencaoEquipamento> gravadas(int vezes) {
+        ArgumentCaptor<ManutencaoEquipamento> captor = ArgumentCaptor.forClass(ManutencaoEquipamento.class);
+        verify(manutencaoRepository, times(vezes)).saveAndFlush(captor.capture());
+        return captor.getAllValues();
+    }
+
+    @Test
+    void agendarAvulsaCriaAgendadaSemPlano() {
+        equipamentoEncontrado();
+        usuarioEncontrado();
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        AgendamentoManutencaoRequestDTO dto = new AgendamentoManutencaoRequestDTO();
+        dto.setTipo(TipoManutencao.PREVENTIVA);
+        dto.setDataPrevista(LocalDate.of(2027, 3, 1));
+        dto.setDescricaoProblema("  Revisão geral  ");
+
+        ManutencaoEquipamentoResponseDTO resposta = service.agendar(EQUIP_ID, dto);
+
+        assertEquals(StatusManutencao.AGENDADA, resposta.getStatus());
+        assertEquals(LocalDate.of(2027, 3, 1), resposta.getDataPrevista());
+        ManutencaoEquipamento salva = gravadas(1).get(0);
+        assertNull(salva.getPlano());
+        assertEquals("Revisão geral", salva.getDescricaoProblema());
+        assertSame(laboratorio, salva.getLaboratorio());
+        verify(acessoPolicy).exigirPodeGerir(laboratorio);
+    }
+
+    @Test
+    void agendarEmEquipamentoInativoFalha() {
+        equipamento.setSituacao(SituacaoEquipamento.INATIVO);
+        equipamentoEncontrado();
+        AgendamentoManutencaoRequestDTO dto = new AgendamentoManutencaoRequestDTO();
+        dto.setTipo(TipoManutencao.PREVENTIVA);
+        dto.setDataPrevista(LocalDate.of(2027, 3, 1));
+
+        BusinessRuleException e = assertThrows(BusinessRuleException.class, () -> service.agendar(EQUIP_ID, dto));
+
+        assertEquals("Equipamento baixado não pode receber manutenção.", e.getMessage());
+        verify(manutencaoRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void iniciarAgendadaViraAbertaEParaEquipamento() {
+        ManutencaoEquipamento m = manutencaoExistente(StatusManutencao.AGENDADA);
+        m.setDataAbertura(null);
+        m.setDataPrevista(LocalDate.of(2026, 12, 20));
+        salvarDevolveArgumento();
+        existeAbertaParada(true);
+        InicioManutencaoRequestDTO dto = new InicioManutencaoRequestDTO();
+        dto.setDataAbertura(LocalDate.of(2026, 11, 30));
+        dto.setEquipamentoParado(true);
+        dto.setDescricaoProblema("  Desvio na leitura  ");
+
+        service.iniciar(MANUT_ID, dto);
+
+        assertEquals(StatusManutencao.ABERTA, m.getStatus());
+        assertEquals(LocalDate.of(2026, 11, 30), m.getDataAbertura());
+        assertEquals("Desvio na leitura", m.getDescricaoProblema());
+        // O prazo continua valendo enquanto a manutenção está aberta.
+        assertEquals(LocalDate.of(2026, 12, 20), m.getDataPrevista());
+        assertEquals(SituacaoEquipamento.EM_MANUTENCAO, equipamento.getSituacao());
+        verify(equipamentoRepository).save(equipamento);
+    }
+
+    @Test
+    void iniciarSoDeAgendada() {
+        manutencaoExistente(StatusManutencao.ABERTA);
+        InicioManutencaoRequestDTO dto = new InicioManutencaoRequestDTO();
+        dto.setDataAbertura(LocalDate.of(2026, 11, 30));
+
+        assertThrows(BusinessRuleException.class, () -> service.iniciar(MANUT_ID, dto));
+
+        verify(manutencaoRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void reagendarMudaDataPrevista() {
+        ManutencaoEquipamento m = manutencaoExistente(StatusManutencao.AGENDADA);
+        m.setDataPrevista(LocalDate.of(2026, 12, 20));
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        ReagendamentoManutencaoRequestDTO dto = new ReagendamentoManutencaoRequestDTO();
+        dto.setDataPrevista(LocalDate.of(2027, 1, 15));
+
+        service.reagendar(MANUT_ID, dto);
+
+        assertEquals(LocalDate.of(2027, 1, 15), m.getDataPrevista());
+        assertEquals(StatusManutencao.AGENDADA, m.getStatus());
+    }
+
+    @Test
+    void reagendarSoDeAgendada() {
+        manutencaoExistente(StatusManutencao.ABERTA);
+        ReagendamentoManutencaoRequestDTO dto = new ReagendamentoManutencaoRequestDTO();
+        dto.setDataPrevista(LocalDate.of(2027, 1, 15));
+
+        assertThrows(BusinessRuleException.class, () -> service.reagendar(MANUT_ID, dto));
+
+        verify(manutencaoRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void atualizarAgendadaFalha() {
+        manutencaoExistente(StatusManutencao.AGENDADA);
+
+        BusinessRuleException e = assertThrows(BusinessRuleException.class,
+                () -> service.atualizar(MANUT_ID, requestAberta(true)));
+
+        assertEquals("Manutenção agendada: use iniciar, reagendar ou cancelar.", e.getMessage());
+    }
+
+    @Test
+    void concluirAgendadaUsaDataConclusaoComoAbertura() {
+        ManutencaoEquipamento m = manutencaoExistente(StatusManutencao.AGENDADA);
+        m.setDataAbertura(null);
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+
+        service.concluir(MANUT_ID, conclusao(LocalDate.of(2026, 11, 10)));
+
+        assertEquals(StatusManutencao.CONCLUIDA, m.getStatus());
+        assertEquals(LocalDate.of(2026, 11, 10), m.getDataAbertura());
+        assertEquals(LocalDate.of(2026, 11, 10), m.getDataConclusao());
+    }
+
+    @Test
+    void concluirAgendadaComDataAberturaInformada() {
+        ManutencaoEquipamento m = manutencaoExistente(StatusManutencao.AGENDADA);
+        m.setDataAbertura(null);
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        ConclusaoManutencaoRequestDTO dto = conclusao(LocalDate.of(2026, 11, 10));
+        dto.setDataAbertura(LocalDate.of(2026, 11, 8));
+
+        service.concluir(MANUT_ID, dto);
+
+        assertEquals(LocalDate.of(2026, 11, 8), m.getDataAbertura());
+    }
+
+    @Test
+    void concluirDePlanoAtivoGeraProxima() {
+        PlanoManutencaoEquipamento plano = plano(6, true);
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.ABERTA, plano);
+        m.setDataAbertura(LocalDate.of(2026, 11, 5));
+        usuarioEncontrado();
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        when(manutencaoRepository.existsByPlanoIdAndStatus(30L, StatusManutencao.AGENDADA)).thenReturn(false);
+
+        service.concluir(MANUT_ID, conclusao(LocalDate.of(2026, 11, 10)));
+
+        ManutencaoEquipamento proxima = gravadas(2).get(1);
+        assertEquals(StatusManutencao.AGENDADA, proxima.getStatus());
+        assertEquals(LocalDate.of(2027, 5, 10), proxima.getDataPrevista());
+        assertSame(plano, proxima.getPlano());
+        assertEquals(TipoManutencao.CALIBRACAO, proxima.getTipo());
+    }
+
+    @Test
+    void concluirDePlanoSuspensoNaoGeraProxima() {
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.ABERTA, plano(6, false));
+        m.setDataAbertura(LocalDate.of(2026, 11, 5));
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+
+        service.concluir(MANUT_ID, conclusao(LocalDate.of(2026, 11, 10)));
+
+        gravadas(1);
+    }
+
+    @Test
+    void concluirComEquipamentoInativoNaoGeraProxima() {
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.ABERTA, plano(6, true));
+        m.setDataAbertura(LocalDate.of(2026, 11, 5));
+        equipamento.setSituacao(SituacaoEquipamento.INATIVO);
+        salvarDevolveArgumento();
+
+        service.concluir(MANUT_ID, conclusao(LocalDate.of(2026, 11, 10)));
+
+        gravadas(1);
+    }
+
+    @Test
+    void naoDuplicaAgendadaDoPlano() {
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.ABERTA, plano(6, true));
+        m.setDataAbertura(LocalDate.of(2026, 11, 5));
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        when(manutencaoRepository.existsByPlanoIdAndStatus(30L, StatusManutencao.AGENDADA)).thenReturn(true);
+
+        service.concluir(MANUT_ID, conclusao(LocalDate.of(2026, 11, 10)));
+
+        // Só a própria conclusão foi gravada: nenhuma nova AGENDADA.
+        gravadas(1);
+    }
+
+    @Test
+    void cancelarAgendadaDePlanoPulaParaProxima() {
+        PlanoManutencaoEquipamento plano = plano(12, true);
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.AGENDADA, plano);
+        m.setDataAbertura(null);
+        m.setDataPrevista(LocalDate.of(2026, 12, 1));
+        usuarioEncontrado();
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        when(manutencaoRepository.existsByPlanoIdAndStatus(30L, StatusManutencao.AGENDADA)).thenReturn(false);
+        CancelamentoManutencaoRequestDTO dto = new CancelamentoManutencaoRequestDTO();
+        dto.setMotivo("Pulada");
+
+        service.cancelar(MANUT_ID, dto);
+
+        assertEquals(StatusManutencao.CANCELADA, m.getStatus());
+        ManutencaoEquipamento proxima = gravadas(2).get(1);
+        assertEquals(StatusManutencao.AGENDADA, proxima.getStatus());
+        assertEquals(LocalDate.of(2027, 12, 1), proxima.getDataPrevista());
+    }
+
+    @Test
+    void cancelarAbertaDePlanoPulaParaProxima() {
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.ABERTA, plano(12, true));
+        m.setDataPrevista(LocalDate.of(2026, 12, 1));
+        usuarioEncontrado();
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        when(manutencaoRepository.existsByPlanoIdAndStatus(30L, StatusManutencao.AGENDADA)).thenReturn(false);
+        CancelamentoManutencaoRequestDTO dto = new CancelamentoManutencaoRequestDTO();
+        dto.setMotivo("Pulada");
+
+        service.cancelar(MANUT_ID, dto);
+
+        assertEquals(LocalDate.of(2027, 12, 1), gravadas(2).get(1).getDataPrevista());
+    }
+
+    @Test
+    void cancelarAbertaSemDataPrevistaUsaDataAbertura() {
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.ABERTA, plano(12, true));
+        m.setDataPrevista(null);
+        m.setDataAbertura(LocalDate.of(2026, 11, 20));
+        usuarioEncontrado();
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        when(manutencaoRepository.existsByPlanoIdAndStatus(30L, StatusManutencao.AGENDADA)).thenReturn(false);
+        CancelamentoManutencaoRequestDTO dto = new CancelamentoManutencaoRequestDTO();
+        dto.setMotivo("Pulada");
+
+        service.cancelar(MANUT_ID, dto);
+
+        assertEquals(LocalDate.of(2027, 11, 20), gravadas(2).get(1).getDataPrevista());
+    }
+
+    @Test
+    void cancelarDePlanoSuspensoNaoGeraProxima() {
+        ManutencaoEquipamento m = manutencaoDePlano(StatusManutencao.AGENDADA, plano(12, false));
+        m.setDataPrevista(LocalDate.of(2026, 12, 1));
+        salvarDevolveArgumento();
+        existeAbertaParada(false);
+        CancelamentoManutencaoRequestDTO dto = new CancelamentoManutencaoRequestDTO();
+        dto.setMotivo("Plano suspenso");
+
+        service.cancelar(MANUT_ID, dto);
+
+        gravadas(1);
+    }
+
+    @Test
+    void listarPoeAgendadasPrimeiro() {
+        equipamentoEncontrado();
+        ManutencaoEquipamento concluida = ManutencaoEquipamento.builder().publicId(UUID.randomUUID()).equipamento(equipamento).laboratorio(laboratorio)
+                .status(StatusManutencao.CONCLUIDA).dataAbertura(LocalDate.of(2026, 11, 1)).build();
+        ManutencaoEquipamento agendadaTarde = ManutencaoEquipamento.builder().publicId(UUID.randomUUID()).equipamento(equipamento).laboratorio(laboratorio)
+                .status(StatusManutencao.AGENDADA).dataPrevista(LocalDate.of(2027, 2, 1)).build();
+        ManutencaoEquipamento agendadaCedo = ManutencaoEquipamento.builder().publicId(UUID.randomUUID()).equipamento(equipamento).laboratorio(laboratorio)
+                .status(StatusManutencao.AGENDADA).dataPrevista(LocalDate.of(2027, 1, 1)).build();
+        ManutencaoEquipamento aberta = ManutencaoEquipamento.builder().publicId(UUID.randomUUID()).equipamento(equipamento).laboratorio(laboratorio)
+                .status(StatusManutencao.ABERTA).dataAbertura(LocalDate.of(2026, 11, 20)).build();
+        when(manutencaoRepository.findByEquipamentoIdOrderByDataAberturaDescCriadoEmDesc(10L))
+                .thenReturn(List.of(concluida, agendadaTarde, agendadaCedo, aberta));
+
+        List<ManutencaoEquipamentoResponseDTO> lista = service.listarPorEquipamento(EQUIP_ID);
+
+        assertEquals(List.of(agendadaCedo.getPublicId(), agendadaTarde.getPublicId(),
+                aberta.getPublicId(), concluida.getPublicId()),
+                lista.stream().map(ManutencaoEquipamentoResponseDTO::getId).toList());
     }
 }

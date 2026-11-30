@@ -38,6 +38,10 @@ import com.sgl.model.enums.SituacaoEquipamento;
 import com.sgl.model.enums.StatusManutencao;
 import com.sgl.repository.EquipamentoRepository;
 import com.sgl.repository.LaboratorioRepository;
+import com.sgl.repository.PlanoManutencaoEquipamentoRepository;
+import com.sgl.model.PlanoManutencaoEquipamento;
+import com.sgl.model.enums.TipoManutencao;
+import java.util.List;
 import com.sgl.repository.ManutencaoEquipamentoRepository;
 import com.sgl.repository.UsuarioRepository;
 import com.sgl.tenant.TenantContext;
@@ -62,6 +66,8 @@ class EquipamentoServiceTest {
     private EquipamentoRepository equipamentoRepository;
     @Mock
     private ManutencaoEquipamentoRepository manutencaoRepository;
+    @Mock
+    private PlanoManutencaoEquipamentoRepository planoRepository;
     @Mock
     private LaboratorioRepository laboratorioRepository;
     @Mock
@@ -313,5 +319,31 @@ class EquipamentoServiceTest {
 
         assertEquals("Equipamento com manutenções registradas não pode ser excluído; use a baixa.", ex.getMessage());
         verify(equipamentoRepository, never()).delete(any(Equipamento.class));
+    }
+
+    @Test
+    void baixaDesativaPlanosECancelaAgendadas() {
+        equipamentoExiste();
+        when(manutencaoRepository.existsByEquipamentoIdAndStatus(10L, StatusManutencao.ABERTA)).thenReturn(false);
+        when(equipamentoRepository.save(any(Equipamento.class))).thenAnswer(i -> i.getArgument(0));
+        PlanoManutencaoEquipamento plano = PlanoManutencaoEquipamento.builder()
+                .id(30L).equipamento(equipamento).tipo(TipoManutencao.CALIBRACAO)
+                .periodicidadeMeses((short) 12).ativo(true).build();
+        ManutencaoEquipamento agendada = ManutencaoEquipamento.builder()
+                .status(StatusManutencao.AGENDADA).dataPrevista(LocalDate.of(2027, 1, 1)).build();
+        when(planoRepository.findByEquipamentoIdAndAtivoTrue(10L)).thenReturn(List.of(plano));
+        when(manutencaoRepository.findByEquipamentoIdAndStatus(10L, StatusManutencao.AGENDADA))
+                .thenReturn(List.of(agendada));
+        BaixaEquipamentoRequestDTO dto = new BaixaEquipamentoRequestDTO();
+        dto.setDataBaixa(LocalDate.now());
+        dto.setMotivo("Obsoleto");
+
+        service.baixar(EQUIP_ID, dto);
+
+        assertEquals(false, plano.isAtivo());
+        assertEquals(StatusManutencao.CANCELADA, agendada.getStatus());
+        assertEquals("Equipamento baixado.", agendada.getMotivoCancelamento());
+        verify(planoRepository).save(plano);
+        verify(manutencaoRepository).save(agendada);
     }
 }

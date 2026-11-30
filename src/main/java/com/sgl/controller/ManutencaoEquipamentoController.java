@@ -13,9 +13,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.sgl.dto.request.AgendamentoManutencaoRequestDTO;
 import com.sgl.dto.request.CancelamentoManutencaoRequestDTO;
 import com.sgl.dto.request.ConclusaoManutencaoRequestDTO;
+import com.sgl.dto.request.InicioManutencaoRequestDTO;
 import com.sgl.dto.request.ManutencaoEquipamentoRequestDTO;
+import com.sgl.dto.request.ReagendamentoManutencaoRequestDTO;
 import com.sgl.dto.response.ManutencaoEquipamentoResponseDTO;
 import com.sgl.exception.ApiError;
 import com.sgl.service.ManutencaoEquipamentoService;
@@ -58,17 +61,38 @@ public class ManutencaoEquipamentoController {
         return ResponseEntity.ok(manutencaoService.atualizar(id, dto));
     }
 
-    @Operation(summary = "Concluir manutenção", description = "Conclui uma manutenção aberta; o equipamento volta a EM_USO se não restar outra aberta que o deixe parado.")
+    @Operation(summary = "Concluir manutenção", description = "Conclui uma manutenção aberta ou agendada; o equipamento volta a EM_USO se não restar outra aberta que o deixe parado.")
     @ApiResponses({@ApiResponse(responseCode = "200", description = "Manutenção concluída", useReturnTypeSchema = true), @ApiResponse(responseCode = "400", description = "Dados inválidos ou manutenção não está aberta", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "403", description = "Sem permissão no laboratório", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "404", description = "Manutenção não encontrada", content = @Content(schema = @Schema(implementation = ApiError.class)))})
     @PostMapping("/manutencoes-equipamento/{id}/conclusao")
     public ResponseEntity<ManutencaoEquipamentoResponseDTO> concluir(@PathVariable UUID id, @Valid @RequestBody ConclusaoManutencaoRequestDTO dto) {
         return ResponseEntity.ok(manutencaoService.concluir(id, dto));
     }
 
-    @Operation(summary = "Cancelar manutenção", description = "Cancela uma manutenção aberta, com motivo.")
+    @Operation(summary = "Cancelar manutenção", description = "Cancela uma manutenção aberta ou agendada, com motivo; se for de plano ativo, gera a próxima.")
     @ApiResponses({@ApiResponse(responseCode = "200", description = "Manutenção cancelada", useReturnTypeSchema = true), @ApiResponse(responseCode = "400", description = "Dados inválidos ou manutenção não está aberta", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "403", description = "Sem permissão no laboratório", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "404", description = "Manutenção não encontrada", content = @Content(schema = @Schema(implementation = ApiError.class)))})
     @PostMapping("/manutencoes-equipamento/{id}/cancelamento")
     public ResponseEntity<ManutencaoEquipamentoResponseDTO> cancelar(@PathVariable UUID id, @Valid @RequestBody CancelamentoManutencaoRequestDTO dto) {
         return ResponseEntity.ok(manutencaoService.cancelar(id, dto));
+    }
+
+    @Operation(summary = "Agendar manutenção", description = "Cria uma manutenção AGENDADA avulsa (sem plano) com a data prevista.")
+    @ApiResponses({@ApiResponse(responseCode = "201", description = "Manutenção agendada", useReturnTypeSchema = true), @ApiResponse(responseCode = "400", description = "Dados inválidos ou equipamento baixado", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "403", description = "Sem permissão no laboratório", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "404", description = "Equipamento não encontrado", content = @Content(schema = @Schema(implementation = ApiError.class)))})
+    @PostMapping("/equipamentos/{equipamentoId}/agendamentos")
+    public ResponseEntity<ManutencaoEquipamentoResponseDTO> agendar(@PathVariable UUID equipamentoId, @Valid @RequestBody AgendamentoManutencaoRequestDTO dto) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(manutencaoService.agendar(equipamentoId, dto));
+    }
+
+    @Operation(summary = "Iniciar manutenção agendada", description = "Passa a manutenção de AGENDADA para ABERTA e recalcula a situação do equipamento.")
+    @ApiResponses({@ApiResponse(responseCode = "200", description = "Manutenção iniciada", useReturnTypeSchema = true), @ApiResponse(responseCode = "400", description = "Dados inválidos ou manutenção não está agendada", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "403", description = "Sem permissão no laboratório", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "404", description = "Manutenção não encontrada", content = @Content(schema = @Schema(implementation = ApiError.class)))})
+    @PostMapping("/manutencoes-equipamento/{id}/inicio")
+    public ResponseEntity<ManutencaoEquipamentoResponseDTO> iniciar(@PathVariable UUID id, @Valid @RequestBody InicioManutencaoRequestDTO dto) {
+        return ResponseEntity.ok(manutencaoService.iniciar(id, dto));
+    }
+
+    @Operation(summary = "Reagendar manutenção", description = "Muda a data prevista de uma manutenção agendada.")
+    @ApiResponses({@ApiResponse(responseCode = "200", description = "Manutenção reagendada", useReturnTypeSchema = true), @ApiResponse(responseCode = "400", description = "Dados inválidos ou manutenção não está agendada", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "403", description = "Sem permissão no laboratório", content = @Content(schema = @Schema(implementation = ApiError.class))), @ApiResponse(responseCode = "404", description = "Manutenção não encontrada", content = @Content(schema = @Schema(implementation = ApiError.class)))})
+    @PostMapping("/manutencoes-equipamento/{id}/reagendamento")
+    public ResponseEntity<ManutencaoEquipamentoResponseDTO> reagendar(@PathVariable UUID id, @Valid @RequestBody ReagendamentoManutencaoRequestDTO dto) {
+        return ResponseEntity.ok(manutencaoService.reagendar(id, dto));
     }
 }
