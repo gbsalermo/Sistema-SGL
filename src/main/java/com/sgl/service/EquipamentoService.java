@@ -118,6 +118,17 @@ public class EquipamentoService {
                     "Conclua ou cancele a manutenção aberta antes de dar baixa no equipamento.");
         }
 
+        // A baixa não pode ficar antes da última manutenção (não cancelada) já registrada.
+        LocalDate ultimaData = manutencaoRepository
+                .findByEquipamentoIdAndStatusNot(equipamento.getId(), StatusManutencao.CANCELADA).stream()
+                .flatMap(m -> java.util.stream.Stream.of(m.getDataAbertura(), m.getDataConclusao()))
+                .filter(java.util.Objects::nonNull)
+                .max(java.util.Comparator.naturalOrder())
+                .orElse(null);
+        if (ultimaData != null && dto.getDataBaixa().isBefore(ultimaData)) {
+            throw new BusinessRuleException("A data de baixa não pode ser anterior à última manutenção registrada.");
+        }
+
         equipamento.setSituacao(SituacaoEquipamento.INATIVO);
         equipamento.setDataBaixa(dto.getDataBaixa());
         equipamento.setMotivoBaixa(textoOuNulo(dto.getMotivo()));

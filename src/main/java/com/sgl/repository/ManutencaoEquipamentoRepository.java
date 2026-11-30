@@ -23,4 +23,7 @@ public interface ManutencaoEquipamentoRepository extends JpaRepository<Manutenca
     boolean existsByEquipamentoIdAndStatus(Long equipamentoId, StatusManutencao status);
 
     boolean existsByEquipamentoId(Long equipamentoId);
+
+    /** Manutenções do equipamento que não estão no status dado (usado para achar a última data do histórico). */
+    List<ManutencaoEquipamento> findByEquipamentoIdAndStatusNot(Long equipamentoId, StatusManutencao status);
 }

@@ -32,6 +32,7 @@ import com.sgl.exception.BusinessRuleException;
 import com.sgl.exception.ResourceNotFoundException;
 import com.sgl.model.Equipamento;
 import com.sgl.model.Laboratorio;
+import com.sgl.model.ManutencaoEquipamento;
 import com.sgl.model.Unidade;
 import com.sgl.model.enums.SituacaoEquipamento;
 import com.sgl.model.enums.StatusManutencao;
@@ -229,6 +230,54 @@ class EquipamentoServiceTest {
         assertEquals(SituacaoEquipamento.INATIVO, resposta.getSituacao());
         assertEquals(LocalDate.now(), resposta.getDataBaixa());
         assertEquals("Quebrou", resposta.getMotivoBaixa());
+    }
+
+    @Test
+    void baixaAnteriorAUltimaManutencaoFalha() {
+        equipamentoExiste();
+        ManutencaoEquipamento concluida = ManutencaoEquipamento.builder()
+                .dataAbertura(LocalDate.of(2026, 1, 5)).dataConclusao(LocalDate.of(2026, 1, 10)).build();
+        when(manutencaoRepository.findByEquipamentoIdAndStatusNot(10L, StatusManutencao.CANCELADA))
+                .thenReturn(java.util.List.of(concluida));
+        BaixaEquipamentoRequestDTO dto = new BaixaEquipamentoRequestDTO();
+        dto.setDataBaixa(LocalDate.of(2026, 1, 9));
+
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class, () -> service.baixar(EQUIP_ID, dto));
+
+        assertEquals("A data de baixa não pode ser anterior à última manutenção registrada.", ex.getMessage());
+        verify(equipamentoRepository, never()).save(any());
+    }
+
+    @Test
+    void baixaNoDiaDaUltimaManutencaoPassa() {
+        equipamentoExiste();
+        ManutencaoEquipamento concluida = ManutencaoEquipamento.builder()
+                .dataAbertura(LocalDate.of(2026, 1, 5)).dataConclusao(LocalDate.of(2026, 1, 10)).build();
+        when(manutencaoRepository.findByEquipamentoIdAndStatusNot(10L, StatusManutencao.CANCELADA))
+                .thenReturn(java.util.List.of(concluida));
+        when(equipamentoRepository.save(any(Equipamento.class))).thenAnswer(i -> i.getArgument(0));
+        BaixaEquipamentoRequestDTO dto = new BaixaEquipamentoRequestDTO();
+        dto.setDataBaixa(LocalDate.of(2026, 1, 10));
+
+        assertEquals(SituacaoEquipamento.INATIVO, service.baixar(EQUIP_ID, dto).getSituacao());
+    }
+
+    @Test
+    void atualizarPassaOPropriPublicIdComoIgnorado() {
+        equipamentoExiste();
+        equipamento.setPatrimonio("PT-001");
+        when(equipamentoRepository.save(any(Equipamento.class))).thenAnswer(i -> i.getArgument(0));
+        // Só "existe outro" se o UUID ignorado NÃO for o do próprio equipamento.
+        when(equipamentoRepository.existsByPatrimonioIgnoreCaseAndLaboratorioUnidadePublicIdAndPublicIdNot(
+                eq("PT-001"), eq(UNIDADE_ID), eq(EQUIP_ID))).thenReturn(false);
+        EquipamentoRequestDTO dto = requestMinimo();
+        dto.setPatrimonio("PT-001");
+
+        EquipamentoResponseDTO resposta = service.atualizar(EQUIP_ID, dto);
+
+        assertEquals("PT-001", resposta.getPatrimonio());
+        verify(equipamentoRepository).existsByPatrimonioIgnoreCaseAndLaboratorioUnidadePublicIdAndPublicIdNot(
+                "PT-001", UNIDADE_ID, EQUIP_ID);
     }
 
     @Test

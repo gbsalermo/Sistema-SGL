@@ -102,6 +102,15 @@ class ManutencaoEquipamentoControllerTest {
     }
 
     @Test
+    void conclusaoComDataFuturaRetorna400() throws Exception {
+        String amanha = java.time.LocalDate.now().plusDays(1).toString();
+        mockMvc.perform(post("/api/v1/manutencoes-equipamento/" + MANUT_ID + "/conclusao")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dataConclusao\":\"" + amanha + "\",\"servicoRealizado\":\"Troca\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void cancelamentoSemMotivoRetorna400() throws Exception {
         mockMvc.perform(post("/api/v1/manutencoes-equipamento/" + MANUT_ID + "/cancelamento")
                 .contentType(MediaType.APPLICATION_JSON)
