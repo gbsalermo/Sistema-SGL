@@ -1,0 +1,195 @@
+package com.sgl.service;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.sgl.dto.request.BaixaEquipamentoRequestDTO;
+import com.sgl.dto.request.EquipamentoRequestDTO;
+import com.sgl.dto.response.EquipamentoResponseDTO;
+import com.sgl.exception.BusinessRuleException;
+import com.sgl.exception.ResourceNotFoundException;
+import com.sgl.model.Equipamento;
+import com.sgl.model.Laboratorio;
+import com.sgl.model.enums.SituacaoEquipamento;
+import com.sgl.model.enums.StatusManutencao;
+import com.sgl.repository.EquipamentoRepository;
+import com.sgl.repository.LaboratorioRepository;
+import com.sgl.repository.ManutencaoEquipamentoRepository;
+import com.sgl.repository.UsuarioRepository;
+import com.sgl.security.CurrentUser;
+import com.sgl.tenant.TenantContext;
+
+import lombok.RequiredArgsConstructor;
+
+/**
+ * Cadastro, edição, baixa e exclusão de equipamentos de laboratório.
+ *
+ * <p>Regras gerais: toda operação exige unidade (tenant) ativa e só enxerga dados dela;
+ * a leitura é liberada a qualquer usuário da unidade; a escrita exige que o usuário possa
+ * gerir o laboratório do equipamento ({@link AcessoLaboratorioPolicy}).
+ */
+@Service
+@RequiredArgsConstructor
+public class EquipamentoService {
+
+    private final EquipamentoRepository equipamentoRepository;
+    private final ManutencaoEquipamentoRepository manutencaoRepository;
+    private final LaboratorioRepository laboratorioRepository;
+    private final UsuarioRepository usuarioRepository;
+    private final AcessoLaboratorioPolicy acessoPolicy;
+
+    @Transactional(readOnly = true)
+    public List<EquipamentoResponseDTO> listarPorLaboratorio(UUID laboratorioId) {
+        UUID unidadeId = unidadeAtual();
+        return equipamentoRepository
+                .findByLaboratorioPublicIdAndLaboratorioUnidadePublicIdOrderByNomeAsc(laboratorioId, unidadeId)
+                .stream()
+                .map(EquipamentoResponseDTO::new)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public EquipamentoResponseDTO buscarPorId(UUID id) {
+        return new EquipamentoResponseDTO(buscarEntidade(id));
+    }
+
+    /** Usado também pelo serviço de manutenções: devolve a entidade, já limitada à unidade atual. */
+    @Transactional(readOnly = true)
+    public Equipamento buscarEntidade(UUID id) {
+        UUID unidadeId = unidadeAtual();
+        return equipamentoRepository.findByPublicIdAndLaboratorioUnidadePublicId(id, unidadeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Equipamento", id));
+    }
+
+    @Transactional
+    public EquipamentoResponseDTO criar(EquipamentoRequestDTO dto) {
+        UUID unidadeId = unidadeAtual();
+        Laboratorio laboratorio = laboratorioRepository
+                .findByPublicIdAndUnidadePublicId(dto.getLaboratorioId(), unidadeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Laboratório", dto.getLaboratorioId()));
+
+        acessoPolicy.exigirPodeGerir(laboratorio);
+        // Laboratório desativado não recebe equipamento novo.
+        laboratorio.validateActive();
+
+        Equipamento equipamento = new Equipamento();
+        equipamento.setLaboratorio(laboratorio);
+        preencher(equipamento, dto, unidadeId, UUID.randomUUID());
+
+        // criadoPor é opcional: se a sessão não for de um usuário desta unidade (ex.: administrador
+        // geral operando outra unidade), fica nulo em vez de falhar.
+        CurrentUser.find()
+                .flatMap(u -> usuarioRepository.findByPublicIdAndUnidadePublicId(u.publicId(), unidadeId))
+                .ifPresent(equipamento::setCriadoPor);
+
+        return new EquipamentoResponseDTO(equipamentoRepository.save(equipamento));
+    }
+
+    @Transactional
+    public EquipamentoResponseDTO atualizar(UUID id, EquipamentoRequestDTO dto) {
+        UUID unidadeId = unidadeAtual();
+        Equipamento equipamento = buscarEntidade(id);
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+        exigirAtivo(equipamento, "editado");
+
+        // Trocar de laboratório fica para a fase 2.
+        if (dto.getLaboratorioId() != null
+                && !dto.getLaboratorioId().equals(equipamento.getLaboratorio().getPublicId())) {
+            throw new BusinessRuleException("Não é possível mudar o laboratório de um equipamento.");
+        }
+
+        // Na edição ignoramos o próprio equipamento na checagem de patrimônio duplicado.
+        preencher(equipamento, dto, unidadeId, equipamento.getPublicId());
+        return new EquipamentoResponseDTO(equipamentoRepository.save(equipamento));
+    }
+
+    @Transactional
+    public EquipamentoResponseDTO baixar(UUID id, BaixaEquipamentoRequestDTO dto) {
+        Equipamento equipamento = buscarEntidade(id);
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+        exigirAtivo(equipamento, "baixado");
+
+        if (manutencaoRepository.existsByEquipamentoIdAndStatus(equipamento.getId(), StatusManutencao.ABERTA)) {
+            throw new BusinessRuleException(
+                    "Conclua ou cancele a manutenção aberta antes de dar baixa no equipamento.");
+        }
+
+        // A baixa não pode ficar antes da última manutenção (não cancelada) já registrada.
+        LocalDate ultimaData = manutencaoRepository
+                .findByEquipamentoIdAndStatusNot(equipamento.getId(), StatusManutencao.CANCELADA).stream()
+                .flatMap(m -> java.util.stream.Stream.of(m.getDataAbertura(), m.getDataConclusao()))
+                .filter(java.util.Objects::nonNull)
+                .max(java.util.Comparator.naturalOrder())
+                .orElse(null);
+        if (ultimaData != null && dto.getDataBaixa().isBefore(ultimaData)) {
+            throw new BusinessRuleException("A data de baixa não pode ser anterior à última manutenção registrada.");
+        }
+
+        equipamento.setSituacao(SituacaoEquipamento.INATIVO);
+        equipamento.setDataBaixa(dto.getDataBaixa());
+        equipamento.setMotivoBaixa(textoOuNulo(dto.getMotivo()));
+        return new EquipamentoResponseDTO(equipamentoRepository.save(equipamento));
+    }
+
+    @Transactional
+    public void excluir(UUID id) {
+        Equipamento equipamento = buscarEntidade(id);
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+
+        // Com histórico de manutenção o equipamento deve ser preservado: o caminho é a baixa.
+        if (manutencaoRepository.existsByEquipamentoId(equipamento.getId())) {
+            throw new BusinessRuleException(
+                    "Equipamento com manutenções registradas não pode ser excluído; use a baixa.");
+        }
+        equipamentoRepository.delete(equipamento);
+    }
+
+    /** Copia os campos do DTO (com trim e vazio -> null) validando ano e patrimônio. */
+    private void preencher(Equipamento equipamento, EquipamentoRequestDTO dto, UUID unidadeId, UUID ignorar) {
+        if (dto.getAnoFabricacao() != null && dto.getAnoFabricacao() > LocalDate.now().getYear()) {
+            throw new BusinessRuleException("O ano de fabricação não pode ser futuro.");
+        }
+
+        String patrimonio = textoOuNulo(dto.getPatrimonio());
+        if (patrimonio != null && equipamentoRepository
+                .existsByPatrimonioIgnoreCaseAndLaboratorioUnidadePublicIdAndPublicIdNot(
+                        patrimonio, unidadeId, ignorar)) {
+            throw new BusinessRuleException(
+                    "Já existe equipamento com o patrimônio " + patrimonio + " nesta unidade.");
+        }
+
+        equipamento.setNome(textoOuNulo(dto.getNome()));
+        equipamento.setMarca(textoOuNulo(dto.getMarca()));
+        equipamento.setModelo(textoOuNulo(dto.getModelo()));
+        equipamento.setNumeroSerie(textoOuNulo(dto.getNumeroSerie()));
+        equipamento.setAnoFabricacao(dto.getAnoFabricacao());
+        equipamento.setPatrimonio(patrimonio);
+        equipamento.setObservacao(textoOuNulo(dto.getObservacao()));
+    }
+
+    private static void exigirAtivo(Equipamento equipamento, String acao) {
+        if (equipamento.getSituacao() == SituacaoEquipamento.INATIVO) {
+            throw new BusinessRuleException("Equipamento inativo não pode ser " + acao + ".");
+        }
+    }
+
+    private static String textoOuNulo(String texto) {
+        if (texto == null) {
+            return null;
+        }
+        String limpo = texto.trim();
+        return limpo.isEmpty() ? null : limpo;
+    }
+
+    /** Exige a unidade em operação (header X-SGL-Unidade-Id) e a devolve. */
+    private UUID unidadeAtual() {
+        if (!TenantContext.ativo()) {
+            throw new BusinessRuleException("Cabeçalho X-SGL-Unidade-Id é obrigatório para esta operação.");
+        }
+        return TenantContext.unidadeAtual().orElseThrow();
+    }
+}
