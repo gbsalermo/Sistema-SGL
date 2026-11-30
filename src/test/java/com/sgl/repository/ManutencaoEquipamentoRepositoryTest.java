@@ -1,4 +1,4 @@
-package com.sgl.service;
+package com.sgl.repository;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,11 +23,6 @@ import com.sgl.model.enums.Perfil;
 import com.sgl.model.enums.SituacaoUsuario;
 import com.sgl.model.enums.StatusManutencao;
 import com.sgl.model.enums.TipoManutencao;
-import com.sgl.repository.EquipamentoRepository;
-import com.sgl.repository.LaboratorioRepository;
-import com.sgl.repository.ManutencaoEquipamentoRepository;
-import com.sgl.repository.UnidadeRepository;
-import com.sgl.repository.UsuarioRepository;
 
 /**
  * Prova, com banco real (H2), que a consulta que decide a situação do equipamento só conta
@@ -46,9 +41,10 @@ class ManutencaoEquipamentoRepositoryTest {
     @Autowired private EquipamentoRepository equipamentoRepository;
     @Autowired private ManutencaoEquipamentoRepository manutencaoRepository;
 
-    private Equipamento novoEquipamento() {
+    // Código corporativo da unidade é único: cada chamada recebe o seu, de forma fixa.
+    private Equipamento novoEquipamento(int codigoUnidade) {
         Unidade unidade = unidadeRepository.saveAndFlush(Unidade.builder().nome("Unidade Repo")
-                .sigla("UR-" + UUID.randomUUID().toString().substring(0, 6)).codigoCorporativo(900000 + (int) (Math.random() * 90000)).build());
+                .sigla("UR-" + UUID.randomUUID().toString().substring(0, 6)).codigoCorporativo(codigoUnidade).build());
         Laboratorio lab = laboratorioRepository.saveAndFlush(
                 Laboratorio.builder().unidade(unidade).nome("Lab Repo").ativo(true).build());
         return equipamentoRepository.saveAndFlush(
@@ -58,6 +54,7 @@ class ManutencaoEquipamentoRepositoryTest {
     private Usuario novoUsuario(Equipamento e) {
         Usuario u = new Usuario();
         u.setNome("Registrador");
+        // Perfil (legado) ainda é exigido pelo Usuario nos fixtures de teste.
         u.setPerfil(Perfil.GESTOR);
         u.setUnidade(e.getLaboratorio().getUnidade());
         u.setAtivo(true);
@@ -74,7 +71,7 @@ class ManutencaoEquipamentoRepositoryTest {
 
     @Test
     void contaSomenteAbertaEParada() {
-        Equipamento e = novoEquipamento();
+        Equipamento e = novoEquipamento(910001);
         Usuario u = novoUsuario(e);
 
         // Nenhuma manutenção que o deixe parado e aberto: nada a contar.
@@ -93,8 +90,8 @@ class ManutencaoEquipamentoRepositoryTest {
 
     @Test
     void naoContaManutencaoDeOutroEquipamento() {
-        Equipamento a = novoEquipamento();
-        Equipamento b = novoEquipamento();
+        Equipamento a = novoEquipamento(910002);
+        Equipamento b = novoEquipamento(910003);
         manutencao(a, novoUsuario(a), StatusManutencao.ABERTA, true);
 
         assertFalse(manutencaoRepository.existsByEquipamentoIdAndStatusAndEquipamentoParadoTrue(

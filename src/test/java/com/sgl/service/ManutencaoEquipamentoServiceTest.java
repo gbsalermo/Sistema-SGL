@@ -348,6 +348,20 @@ class ManutencaoEquipamentoServiceTest {
     }
 
     @Test
+    void atualizarConcluidaSemDataConclusaoFalha() {
+        manutencaoExistente(StatusManutencao.CONCLUIDA);
+        ManutencaoEquipamentoRequestDTO dto = requestAberta(true);
+        dto.setServicoRealizado("Ajuste");
+
+        BusinessRuleException e = assertThrows(BusinessRuleException.class,
+                () -> service.atualizar(MANUT_ID, dto));
+
+        assertEquals("Informe a data de conclusão para uma manutenção concluída.", e.getMessage());
+        verify(manutencaoRepository, never()).saveAndFlush(any());
+        verify(equipamentoRepository, never()).save(any());
+    }
+
+    @Test
     void atualizarAbertaParaNaoParadaLiberaEquipamento() {
         manutencaoExistente(StatusManutencao.ABERTA);
         equipamento.setSituacao(SituacaoEquipamento.EM_MANUTENCAO);

@@ -177,11 +177,14 @@ public class ManutencaoEquipamentoService {
         if (m.getStatus() != StatusManutencao.CONCLUIDA) {
             return;
         }
+        if (m.getDataConclusao() == null) {
+            throw new BusinessRuleException("Informe a data de conclusão para uma manutenção concluída.");
+        }
         if (m.getServicoRealizado() == null) {
             throw new BusinessRuleException(
                     "Informe o serviço realizado para registrar a manutenção como concluída.");
         }
-        if (m.getDataConclusao() != null && m.getDataAbertura() != null
+        if (m.getDataAbertura() != null
                 && m.getDataConclusao().isBefore(m.getDataAbertura())) {
             throw new BusinessRuleException("A data de conclusão não pode ser anterior à data de abertura.");
         }
