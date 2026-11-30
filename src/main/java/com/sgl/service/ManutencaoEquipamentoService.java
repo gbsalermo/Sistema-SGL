@@ -1,0 +1,228 @@
+package com.sgl.service;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.sgl.dto.request.CancelamentoManutencaoRequestDTO;
+import com.sgl.dto.request.ConclusaoManutencaoRequestDTO;
+import com.sgl.dto.request.ManutencaoEquipamentoRequestDTO;
+import com.sgl.dto.response.ManutencaoEquipamentoResponseDTO;
+import com.sgl.exception.BusinessRuleException;
+import com.sgl.exception.ResourceNotFoundException;
+import com.sgl.model.Equipamento;
+import com.sgl.model.ManutencaoEquipamento;
+import com.sgl.model.Usuario;
+import com.sgl.model.enums.SituacaoEquipamento;
+import com.sgl.model.enums.StatusManutencao;
+import com.sgl.repository.EquipamentoRepository;
+import com.sgl.repository.ManutencaoEquipamentoRepository;
+import com.sgl.repository.UsuarioRepository;
+import com.sgl.security.CurrentUser;
+import com.sgl.tenant.TenantContext;
+
+import lombok.RequiredArgsConstructor;
+
+/**
+ * Registro, edição, conclusão e cancelamento de manutenções de equipamentos.
+ *
+ * <p>Depois de TODA escrita a situação do equipamento é recalculada: ele fica EM_MANUTENCAO
+ * enquanto existir qualquer manutenção ABERTA que o deixe parado, e volta a EM_USO quando
+ * a última for concluída ou cancelada.
+ */
+@Service
+@RequiredArgsConstructor
+public class ManutencaoEquipamentoService {
+
+    private final ManutencaoEquipamentoRepository manutencaoRepository;
+    private final EquipamentoRepository equipamentoRepository;
+    private final EquipamentoService equipamentoService;
+    private final UsuarioRepository usuarioRepository;
+    private final AcessoLaboratorioPolicy acessoPolicy;
+
+    @Transactional(readOnly = true)
+    public List<ManutencaoEquipamentoResponseDTO> listarPorEquipamento(UUID equipamentoId) {
+        // buscarEntidade já limita à unidade atual (404 para equipamento de outra unidade).
+        Equipamento equipamento = equipamentoService.buscarEntidade(equipamentoId);
+        return manutencaoRepository.findByEquipamentoIdOrderByDataAberturaDescCriadoEmDesc(equipamento.getId())
+                .stream()
+                .map(ManutencaoEquipamentoResponseDTO::new)
+                .toList();
+    }
+
+    @Transactional
+    public ManutencaoEquipamentoResponseDTO registrar(UUID equipamentoId, ManutencaoEquipamentoRequestDTO dto) {
+        Equipamento equipamento = equipamentoService.buscarEntidade(equipamentoId);
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+        if (equipamento.getSituacao() == SituacaoEquipamento.INATIVO) {
+            throw new BusinessRuleException("Equipamento inativo não pode receber manutenção.");
+        }
+
+        ManutencaoEquipamento manutencao = new ManutencaoEquipamento();
+        manutencao.setPublicId(UUID.randomUUID());
+        manutencao.setEquipamento(equipamento);
+        // Fotografia: o laboratório de hoje, para o histórico não mudar se o equipamento mudar de lab.
+        manutencao.setLaboratorio(equipamento.getLaboratorio());
+        manutencao.setRegistradoPor(usuarioDaSessao());
+        preencher(manutencao, dto);
+        manutencao.setStatus(dto.getDataConclusao() != null ? StatusManutencao.CONCLUIDA : StatusManutencao.ABERTA);
+        validarConclusao(manutencao);
+
+        return salvar(manutencao, equipamento);
+    }
+
+    @Transactional
+    public ManutencaoEquipamentoResponseDTO atualizar(UUID manutencaoId, ManutencaoEquipamentoRequestDTO dto) {
+        ManutencaoEquipamento manutencao = buscarManutencao(manutencaoId);
+        Equipamento equipamento = manutencao.getEquipamento();
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+        if (manutencao.getStatus() == StatusManutencao.CANCELADA) {
+            throw new BusinessRuleException("Manutenção cancelada não pode ser editada.");
+        }
+
+        preencher(manutencao, dto);
+        // Informar a data de conclusão numa manutenção aberta equivale a concluí-la.
+        if (manutencao.getStatus() == StatusManutencao.ABERTA && dto.getDataConclusao() != null) {
+            manutencao.setStatus(StatusManutencao.CONCLUIDA);
+        }
+        validarConclusao(manutencao);
+
+        return salvar(manutencao, equipamento);
+    }
+
+    @Transactional
+    public ManutencaoEquipamentoResponseDTO concluir(UUID manutencaoId, ConclusaoManutencaoRequestDTO dto) {
+        ManutencaoEquipamento manutencao = buscarManutencao(manutencaoId);
+        Equipamento equipamento = manutencao.getEquipamento();
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+        exigirAberta(manutencao, "concluída");
+
+        manutencao.setDataConclusao(dto.getDataConclusao());
+        manutencao.setServicoRealizado(textoOuNulo(dto.getServicoRealizado()));
+        // Campos opcionais: só sobrescreve o que veio preenchido.
+        if (dto.getExecutorTipo() != null) {
+            manutencao.setExecutorTipo(dto.getExecutorTipo());
+        }
+        if (textoOuNulo(dto.getEmpresaExecutora()) != null) {
+            manutencao.setEmpresaExecutora(textoOuNulo(dto.getEmpresaExecutora()));
+        }
+        if (textoOuNulo(dto.getTecnico()) != null) {
+            manutencao.setTecnico(textoOuNulo(dto.getTecnico()));
+        }
+        if (textoOuNulo(dto.getNumeroOsNf()) != null) {
+            manutencao.setNumeroOsNf(textoOuNulo(dto.getNumeroOsNf()));
+        }
+        if (dto.getCusto() != null) {
+            manutencao.setCusto(dto.getCusto());
+        }
+        manutencao.setStatus(StatusManutencao.CONCLUIDA);
+        validarConclusao(manutencao);
+
+        return salvar(manutencao, equipamento);
+    }
+
+    @Transactional
+    public ManutencaoEquipamentoResponseDTO cancelar(UUID manutencaoId, CancelamentoManutencaoRequestDTO dto) {
+        ManutencaoEquipamento manutencao = buscarManutencao(manutencaoId);
+        Equipamento equipamento = manutencao.getEquipamento();
+        acessoPolicy.exigirPodeGerir(equipamento.getLaboratorio());
+        exigirAberta(manutencao, "cancelada");
+
+        manutencao.setStatus(StatusManutencao.CANCELADA);
+        manutencao.setMotivoCancelamento(textoOuNulo(dto.getMotivo()));
+
+        return salvar(manutencao, equipamento);
+    }
+
+    /**
+     * Grava a manutenção com flush (para a consulta seguinte enxergar a mudança) e recalcula
+     * a situação do equipamento, persistindo-o explicitamente.
+     */
+    private ManutencaoEquipamentoResponseDTO salvar(ManutencaoEquipamento manutencao, Equipamento equipamento) {
+        ManutencaoEquipamento salva = manutencaoRepository.saveAndFlush(manutencao);
+        recalcularSituacao(equipamento);
+        equipamentoRepository.save(equipamento);
+        return new ManutencaoEquipamentoResponseDTO(salva);
+    }
+
+    // Situação automática: parado enquanto existir QUALQUER manutenção aberta que o deixe parado.
+    private void recalcularSituacao(Equipamento e) {
+        if (e.getSituacao() == SituacaoEquipamento.INATIVO) {
+            return;
+        }
+        boolean parado = manutencaoRepository
+                .existsByEquipamentoIdAndStatusAndEquipamentoParadoTrue(e.getId(), StatusManutencao.ABERTA);
+        e.setSituacao(parado ? SituacaoEquipamento.EM_MANUTENCAO : SituacaoEquipamento.EM_USO);
+    }
+
+    /** Copia os campos do DTO (com trim e vazio -> null). Status e vínculos ficam a cargo de quem chama. */
+    private void preencher(ManutencaoEquipamento m, ManutencaoEquipamentoRequestDTO dto) {
+        m.setTipo(dto.getTipo());
+        m.setDataAbertura(dto.getDataAbertura());
+        m.setDataConclusao(dto.getDataConclusao());
+        m.setEquipamentoParado(dto.isEquipamentoParado());
+        m.setDescricaoProblema(textoOuNulo(dto.getDescricaoProblema()));
+        m.setServicoRealizado(textoOuNulo(dto.getServicoRealizado()));
+        m.setExecutorTipo(dto.getExecutorTipo());
+        m.setEmpresaExecutora(textoOuNulo(dto.getEmpresaExecutora()));
+        m.setTecnico(textoOuNulo(dto.getTecnico()));
+        m.setNumeroOsNf(textoOuNulo(dto.getNumeroOsNf()));
+        m.setCusto(dto.getCusto());
+    }
+
+    /** Regras de uma manutenção concluída: serviço informado e conclusão não anterior à abertura. */
+    private void validarConclusao(ManutencaoEquipamento m) {
+        if (m.getStatus() != StatusManutencao.CONCLUIDA) {
+            return;
+        }
+        if (m.getServicoRealizado() == null) {
+            throw new BusinessRuleException(
+                    "Informe o serviço realizado para registrar a manutenção como concluída.");
+        }
+        if (m.getDataConclusao() != null && m.getDataAbertura() != null
+                && m.getDataConclusao().isBefore(m.getDataAbertura())) {
+            throw new BusinessRuleException("A data de conclusão não pode ser anterior à data de abertura.");
+        }
+    }
+
+    private static void exigirAberta(ManutencaoEquipamento m, String acao) {
+        if (m.getStatus() != StatusManutencao.ABERTA) {
+            throw new BusinessRuleException("Somente manutenção aberta pode ser " + acao + ".");
+        }
+    }
+
+    /** Busca a manutenção já limitada à unidade atual (404 para a de outra unidade). */
+    private ManutencaoEquipamento buscarManutencao(UUID id) {
+        UUID unidadeId = unidadeAtual();
+        return manutencaoRepository.findByPublicIdAndEquipamentoLaboratorioUnidadePublicId(id, unidadeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Manutenção", id));
+    }
+
+    /**
+     * Usuário da sessão, buscado SEM filtro de unidade: um administrador geral operando outra
+     * unidade continua podendo registrar. registrado_por é obrigatório, então nunca gravamos nulo.
+     */
+    private Usuario usuarioDaSessao() {
+        UUID publicId = CurrentUser.get().publicId();
+        return usuarioRepository.findByPublicId(publicId)
+                .orElseThrow(() -> new BusinessRuleException(
+                        "Não foi possível identificar o usuário da sessão para registrar a manutenção."));
+    }
+
+    private static String textoOuNulo(String texto) {
+        if (texto == null) {
+            return null;
+        }
+        String limpo = texto.trim();
+        return limpo.isEmpty() ? null : limpo;
+    }
+
+    private UUID unidadeAtual() {
+        if (!TenantContext.ativo()) {
+            throw new BusinessRuleException("Cabeçalho X-SGL-Unidade-Id é obrigatório para esta operação.");
+        }
+        return TenantContext.unidadeAtual().orElseThrow();
+    }
+}
