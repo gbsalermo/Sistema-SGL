@@ -2,6 +2,7 @@ package com.sgl.service;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -27,6 +28,8 @@ public class NotificacaoService {
 
     static final int TAMANHO_PADRAO = 20;
     static final int TAMANHO_MAXIMO = 100;
+
+    private static final ZoneId SAO_PAULO = ZoneId.of("America/Sao_Paulo");
 
     private final NotificacaoRepository notificacaoRepository;
     private final Clock clock;
@@ -55,12 +58,17 @@ public class NotificacaoService {
                 .findByPublicIdAndDestinatarioPublicId(id, CurrentUser.get().publicId())
                 .orElseThrow(() -> new ResourceNotFoundException("Notificação não encontrada."));
         if (notificacao.getLidaEm() == null) {
-            notificacao.setLidaEm(LocalDateTime.now(clock));
+            notificacao.setLidaEm(agora());
         }
     }
 
     @Transactional
     public int marcarTodasComoLidas() {
-        return notificacaoRepository.marcarTodasComoLidas(CurrentUser.get().publicId(), LocalDateTime.now(clock));
+        return notificacaoRepository.marcarTodasComoLidas(CurrentUser.get().publicId(), agora());
+    }
+
+    // Same São Paulo wall-clock convention as Notificacao.criadaEm, so read/created times compare.
+    private LocalDateTime agora() {
+        return LocalDateTime.now(clock.withZone(SAO_PAULO));
     }
 }

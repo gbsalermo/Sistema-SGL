@@ -332,7 +332,7 @@ class SecurityIntegrationTest {
                 .andExpect(status().is2xxSuccessful());
         mockMvc.perform(post("/api/v1/notificacoes/" + UUID.randomUUID() + "/leitura")
                         .header(HttpHeaders.AUTHORIZATION, bearer(semPapel)))
-                .andExpect(status().is(org.hamcrest.Matchers.not(403)));
+                .andExpect(status().isNotFound());
     }
 
     @Test
