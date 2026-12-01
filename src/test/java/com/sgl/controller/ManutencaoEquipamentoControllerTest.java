@@ -19,12 +19,14 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sgl.config.SecurityConfig;
 import com.sgl.dto.response.ManutencaoEquipamentoResponseDTO;
+import com.sgl.model.ManutencaoEquipamento;
 import com.sgl.model.enums.StatusManutencao;
 import com.sgl.dto.response.PainelManutencoesResponseDTO;
 import com.sgl.service.ManutencaoEquipamentoService;
@@ -123,6 +125,19 @@ class ManutencaoEquipamentoControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void cancelamentoConcorrenteRetorna409() throws Exception {
+        when(manutencaoService.cancelar(eq(MANUT_ID), any()))
+                .thenThrow(new ObjectOptimisticLockingFailureException(ManutencaoEquipamento.class, 1L));
+
+        mockMvc.perform(post("/api/v1/manutencoes-equipamento/" + MANUT_ID + "/cancelamento")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"motivo\":\"Substituído\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(
+                        "Este registro foi alterado por outra pessoa. Recarregue a página e tente de novo."));
     }
 
     @Test

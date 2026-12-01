@@ -23,6 +23,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -120,6 +121,15 @@ public class ManutencaoEquipamento implements Serializable {
 
     @Column(name = "atualizado_em", nullable = false)
     private LocalDateTime atualizadoEm;
+
+    /**
+     * Optimistic lock: concluding and cancelling the same maintenance at nearly the same time
+     * would otherwise let the last write win silently (e.g. a cancelled maintenance that still
+     * scheduled the next one). With the version, the second write fails and the API answers 409.
+     */
+    @Version
+    @Column(nullable = false)
+    private Long versao;
 
     /** Gera o publicId e carimba as datas de auditoria antes do primeiro INSERT. */
     @PrePersist
