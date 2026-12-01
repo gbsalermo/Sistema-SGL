@@ -27,8 +27,20 @@ public class DestinatariosAlertaService {
     // Transactional because the responsável and unidade are lazy associations.
     @Transactional(readOnly = true)
     public DestinatariosAlerta resolver(Laboratorio laboratorio) {
-        List<Usuario> gestores = usuarioRepository.findGestoresDaUnidade(
-                laboratorio.getUnidade().getId(), PAPEIS_GESTAO);
+        return resolver(laboratorio, gestoresDaUnidade(laboratorio.getUnidade().getId()));
+    }
+
+    /** Active GESTOR / ADMINISTRADOR_LOCAL users of the unit. */
+    @Transactional(readOnly = true)
+    public List<Usuario> gestoresDaUnidade(Long unidadeId) {
+        return usuarioRepository.findGestoresDaUnidade(unidadeId, PAPEIS_GESTAO);
+    }
+
+    /**
+     * Same as {@link #resolver(Laboratorio)} with the unit's gestores already loaded, so a run over
+     * many labs queries them once per unit instead of once per lab.
+     */
+    public DestinatariosAlerta resolver(Laboratorio laboratorio, List<Usuario> gestores) {
         Usuario responsavel = laboratorio.getResponsavel();
         if (estaAtivo(responsavel)) {
             return new DestinatariosAlerta(List.of(responsavel), gestores, false);

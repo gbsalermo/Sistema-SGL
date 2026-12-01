@@ -50,4 +50,20 @@ public interface ManutencaoEquipamentoRepository extends JpaRepository<Manutenca
         ORDER BY m.dataPrevista
         """)
     List<ManutencaoEquipamento> findAgendaPendente(UUID unidadeId, UUID laboratorioId, Collection<StatusManutencao> status);
+
+    /**
+     * Daily alert routine: pending maintenances (with a planned date) of every unit, skipping
+     * inactive equipment. Runs without tenant context, so it must not filter by unidade. The
+     * equipment's CURRENT lab (and its responsável) is fetched because it decides who is alerted.
+     */
+    @Query("""
+        SELECT m FROM ManutencaoEquipamento m
+        JOIN FETCH m.equipamento e JOIN FETCH e.laboratorio l JOIN FETCH l.unidade
+        LEFT JOIN FETCH l.responsavel
+        LEFT JOIN FETCH m.plano
+        WHERE m.status IN :status AND m.dataPrevista IS NOT NULL
+          AND e.situacao <> com.sgl.model.enums.SituacaoEquipamento.INATIVO
+        ORDER BY m.dataPrevista, m.id
+        """)
+    List<ManutencaoEquipamento> findPendentesParaAlerta(Collection<StatusManutencao> status);
 }
