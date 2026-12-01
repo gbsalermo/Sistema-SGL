@@ -14,9 +14,13 @@ public class AlertaManutencaoScheduler {
 
     private static final Logger LOG = LoggerFactory.getLogger(AlertaManutencaoScheduler.class);
 
+    private static final String CRON_PADRAO = "0 0 7 * * *";
+
     private final AlertaManutencaoRotina rotina;
 
-    @Scheduled(cron = "${sgl.alertas.cron:0 0 7 * * *}", zone = "America/Sao_Paulo")
+    // A blank SGL_ALERTAS_CRON (an empty env line) would otherwise abort startup with an obscure
+    // "One-time task" error; the SpEL falls back to the default schedule instead.
+    @Scheduled(cron = "#{'${sgl.alertas.cron:}'.trim().isEmpty() ? '" + CRON_PADRAO + "' : '${sgl.alertas.cron}'.trim()}", zone = "America/Sao_Paulo")
     public void diario() {
         try {
             rotina.executar();
