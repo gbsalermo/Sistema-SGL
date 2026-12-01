@@ -81,7 +81,11 @@ class SglMailServiceTest {
         MimeMessage recebida = enviarUm(servico("x"), "Teste");
 
         String corpo = conteudo(recebida);
-        assertThat(corpo).contains("Mensagem automática do Sistema SGL");
+        // Each alternative part must carry the footer on its own (the parts are appended text/plain first).
+        int inicioHtml = corpo.indexOf("text/html");
+        assertThat(inicioHtml).isPositive();
+        assertThat(corpo.substring(0, inicioHtml)).contains("Mensagem automática do Sistema SGL");
+        assertThat(corpo.substring(inicioHtml)).contains("Mensagem automática do Sistema SGL");
         assertThat(recebida.getContent()).isInstanceOf(jakarta.mail.Multipart.class);
         assertThat(corpo).contains("text/plain").contains("text/html");
     }
