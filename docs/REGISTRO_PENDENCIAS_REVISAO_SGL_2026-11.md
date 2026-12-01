@@ -152,6 +152,8 @@
 
 **Aceite:** preservar evidência histórica, marcar ou corrigir trechos normativos incompatíveis, atualizar procedimentos de testes e conferir links. Comentário de código só deve ser editado no fluxo autorizado para backend; não confundir correção textual com mudança de segurança.
 
+**Checkpoint documental — 01/12/2026:** os READMEs atuais da `release` ainda apresentam o projeto como pré-produção, citam Etapa 9 antes do merge e, no backend, informam V1–V45, enquanto o código da `release` já contém V1–V52. A branch `collab/docs-release-estado-2026-11` possui uma revisão mais madura, mas também anterior às integrações de papéis acumuláveis, equipes dos laboratórios e bolsas independentes. A seção **Identidade e controle de acesso** do README backend foi atualizada nesta branch após confronto com `AuthService`, `JwtAuthenticationFilter`, `TenantRequestFilter`, `ApiSecurityConfig`, `PapelPolicy`, `UsuarioService` e `EquipeLaboratorioService`. Restam cotejo das demais seções, sincronização com o README frontend e atualização dos dossiês. O dossiê principal mantém checkpoint histórico de 23/10/2026, que não representa sozinho o estado vigente. **A correção documental não equivale à validação operacional**.
+
 ### SGL-REV-015 — Relatórios: consistência e filtros (P2 · VALIDAÇÃO)
 
 **Evidência:** frontend `relatorioService.ts` consulta prévias e exporta `PDF/XLSX`; controllers de exportação e specialized controllers foram localizados no backend.
@@ -163,6 +165,8 @@
 **Evidência:** `AuthController` expõe login e `/auth/me`; `DevAuthController` é `@Profile(dev,demo)`; JWT e tenant têm configuração de segurança e testes. O frontend usa Bearer JWT e `X-SGL-Unidade-Id` somente para `ADMINISTRADOR_GERAL`.
 
 **Aceite:** homologar configuração do ambiente correto, credenciais corporativas com massa autorizada, pendência, desativação, expiração, CORS e separação dev/demo/prod; não publicar segredos.
+
+**Checkpoint técnico — 01/12/2026:** `Usuario` persiste papéis acumuláveis (`PapelSistema`: GESTOR, ADMINISTRADOR_LOCAL, ADMINISTRADOR_GERAL) separadamente de `CategoriaCargo`. O responsável do laboratório é uma associação a `Laboratorio`, não um papel. As operações de equipe admitem sessão ativa no filtro HTTP, mas verificam responsável pelo laboratório ou administração no `EquipeLaboratorioService` e limitam à Unidade em operação. `JwtAuthenticationFilter` reconstrói autoridades consultando o usuário a cada requisição; `TenantRequestFilter` resolve a Unidade da sessão e restringe mudança pelo cabeçalho ao administrador geral. Isso comprova a existência de regras no código, **não a aprovação de testes de leitura horizontal, integração corporativa ou homologação publicada**. Preservar essas verificações junto aos itens 001–004, 018–020 e 026.
 
 ### SGL-REV-017 — Qualidade transversal (P2 · VALIDAÇÃO)
 
