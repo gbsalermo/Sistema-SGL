@@ -70,6 +70,24 @@ class SglMailServiceTest {
     }
 
     @Test
+    void remetenteEmBrancoUsaOEnderecoPadrao() throws Exception {
+        JavaMailSenderImpl sender = new JavaMailSenderImpl();
+        sender.setHost("localhost");
+        sender.setPort(ServerSetupTest.SMTP.getPort());
+        SglMailService servico = new SglMailService(sender, new SglMailProperties(true, "  ", "x", false));
+
+        MimeMessage recebida = enviarUm(servico, "Teste");
+
+        assertThat(((InternetAddress) recebida.getFrom()[0]).getAddress()).isEqualTo("no-reply@embrapa.br");
+    }
+
+    @Test
+    void habilitadoRefleteAConfiguracao() {
+        assertThat(servico(true, "x", ServerSetupTest.SMTP.getPort()).habilitado()).isTrue();
+        assertThat(servico(false, "x", ServerSetupTest.SMTP.getPort()).habilitado()).isFalse();
+    }
+
+    @Test
     void assuntoRecebePrefixoUmaVezSo() throws Exception {
         assertThat(enviarUm(servico("x"), "Resumo").getSubject()).isEqualTo("[SGL] Resumo");
         greenMail.purgeEmailFromAllMailboxes();

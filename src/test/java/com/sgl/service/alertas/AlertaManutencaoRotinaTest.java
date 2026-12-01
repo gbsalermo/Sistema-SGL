@@ -149,10 +149,16 @@ class AlertaManutencaoRotinaTest {
                 Pageable.unpaged()).size();
     }
 
-    private List<String> destinatariosRecebidos() throws Exception {
+    // The routine scans the whole shared H2, so rows left by other test classes may add recipients;
+    // assertions look only at the addresses created by this test.
+    private List<String> destinatariosRecebidos(Usuario... meus) throws Exception {
+        Set<String> enderecos = Set.of(java.util.Arrays.stream(meus).map(Usuario::getEmail).toArray(String[]::new));
         List<String> para = new ArrayList<>();
         for (var m : greenMail.getReceivedMessages()) {
-            para.add(m.getAllRecipients()[0].toString());
+            String destino = m.getAllRecipients()[0].toString();
+            if (enderecos.contains(destino)) {
+                para.add(destino);
+            }
         }
         return para;
     }
@@ -166,24 +172,23 @@ class AlertaManutencaoRotinaTest {
 
         ResultadoRotinaAlertas resultado = rotina.executar();
 
-        assertThat(resultado.destinatarios()).isEqualTo(2);
-        assertThat(resultado.emailsEnviados()).isEqualTo(2);
+        assertThat(resultado.destinatarios()).isGreaterThanOrEqualTo(2);
+        assertThat(resultado.emailsEnviados()).isGreaterThanOrEqualTo(2);
         assertThat(greenMail.waitForIncomingEmail(5000, 2)).isTrue();
-        assertThat(destinatariosRecebidos()).containsExactlyInAnyOrder("resp.um@exemplo.test",
+        assertThat(destinatariosRecebidos(um, dois)).containsExactlyInAnyOrder("resp.um@exemplo.test",
                 "resp.dois@exemplo.test");
-        assertThat(greenMail.getReceivedMessages()[0].getSubject()).startsWith("[SGL] ");
+        assertThat(greenMail.getReceivedMessages()).allSatisfy(m -> assertThat(m.getSubject()).startsWith("[SGL] "));
     }
 
     @Test
-    void destinatarioSemEmailSoRecebeNotificacao() {
+    void destinatarioSemEmailSoRecebeNotificacao() throws Exception {
         Usuario semEmail = usuario("Sem Email", " ");
         manutencaoPendente("Autoclave", semEmail);
 
         ResultadoRotinaAlertas resultado = rotina.executar();
 
-        assertThat(resultado.destinatarios()).isEqualTo(1);
-        assertThat(resultado.emailsEnviados()).isZero();
-        assertThat(greenMail.getReceivedMessages()).isEmpty();
+        assertThat(resultado.destinatarios()).isGreaterThanOrEqualTo(1);
+        assertThat(destinatariosRecebidos(semEmail)).isEmpty();
         assertThat(notificacoesDe(semEmail)).isEqualTo(1);
     }
 
@@ -196,10 +201,10 @@ class AlertaManutencaoRotinaTest {
 
         ResultadoRotinaAlertas resultado = rotina.executar();
 
-        assertThat(resultado.destinatarios()).isEqualTo(2);
-        assertThat(resultado.emailsEnviados()).isEqualTo(1);
+        assertThat(resultado.destinatarios()).isGreaterThanOrEqualTo(2);
+        assertThat(resultado.emailsEnviados()).isGreaterThanOrEqualTo(1);
         assertThat(greenMail.waitForIncomingEmail(5000, 1)).isTrue();
-        assertThat(destinatariosRecebidos()).containsExactly("valido@exemplo.test");
+        assertThat(destinatariosRecebidos(invalido, valido)).containsExactly("valido@exemplo.test");
         assertThat(notificacoesDe(invalido)).isEqualTo(1);
         assertThat(notificacoesDe(valido)).isEqualTo(1);
     }
@@ -213,14 +218,17 @@ class AlertaManutencaoRotinaTest {
         sender.setPort(ServerSetupTest.SMTP.getPort());
         SglMailService desligado = new SglMailService(sender,
                 new SglMailProperties(false, "no-reply@embrapa.br", "x", false));
-        AlertaManutencaoRotina rotinaDesligada = new AlertaManutencaoRotina(alertaService, resumoEmail, desligado,
+        // Spec §6: with e-mail disabled nothing is even built.
+        ResumoAlertaEmail montadorEspiao = org.mockito.Mockito.spy(resumoEmail);
+        AlertaManutencaoRotina rotinaDesligada = new AlertaManutencaoRotina(alertaService, montadorEspiao, desligado,
                 clock, "http://localhost");
 
         ResultadoRotinaAlertas resultado = rotinaDesligada.executar();
 
-        assertThat(resultado.destinatarios()).isEqualTo(1);
+        assertThat(resultado.destinatarios()).isGreaterThanOrEqualTo(1);
         assertThat(resultado.emailsEnviados()).isZero();
         assertThat(greenMail.getReceivedMessages()).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(montadorEspiao);
         assertThat(notificacoesDe(resp)).isEqualTo(1);
     }
 }

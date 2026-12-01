@@ -18,6 +18,7 @@ public class SglMailService {
     // The no-reply address is shared with other unit systems, so the sender name, the subject
     // prefix and the footer must say the e-mail comes from the SGL.
     static final String NOME_REMETENTE_PADRAO = "Sistema SGL - noreply";
+    static final String ENDERECO_REMETENTE_PADRAO = "no-reply@embrapa.br";
     static final String PREFIXO_ASSUNTO = "[SGL] ";
     static final String RODAPE = "Mensagem automática do Sistema SGL – Embrapa Mandioca e Fruticultura. "
             + "Não responda a este e-mail; em caso de dúvida, fale com o responsável pelo SGL.";
@@ -27,6 +28,7 @@ public class SglMailService {
     private final JavaMailSender mailSender;
     private final SglMailProperties properties;
     private final String nomeRemetente;
+    private final String enderecoRemetente;
 
     public SglMailService(JavaMailSender mailSender, SglMailProperties properties) {
         this.mailSender = mailSender;
@@ -34,6 +36,13 @@ public class SglMailService {
         // A blank override (e.g. an empty env line) must not strip the SGL name from the sender.
         this.nomeRemetente = StringUtils.hasText(properties.fromNome()) ? properties.fromNome()
                 : NOME_REMETENTE_PADRAO;
+        this.enderecoRemetente = StringUtils.hasText(properties.from()) ? properties.from()
+                : ENDERECO_REMETENTE_PADRAO;
+    }
+
+    /** False when e-mail is switched off, so callers can skip building messages that would be dropped. */
+    public boolean habilitado() {
+        return properties.enabled();
     }
 
     /** Sends the message; never throws. Returns false when disabled or when sending failed. */
@@ -45,7 +54,7 @@ public class SglMailService {
             MimeMessage mime = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(mime, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED,
                     "UTF-8");
-            helper.setFrom(new InternetAddress(properties.from(), nomeRemetente, "UTF-8"));
+            helper.setFrom(new InternetAddress(enderecoRemetente, nomeRemetente, "UTF-8"));
             helper.setTo(mensagem.para());
             helper.setSubject(comPrefixo(mensagem.assunto()));
             helper.setText(mensagem.texto() + "\n\n-- \n" + RODAPE, htmlComRodape(mensagem.html()));
