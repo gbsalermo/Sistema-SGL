@@ -137,6 +137,14 @@ public class ApiSecurityConfig {
         // writes only need an active session here; EquipeLaboratorioService decides per laboratory.
         auth.requestMatchers("/api/v1/laboratorios/*/equipe", "/api/v1/laboratorios/*/equipe/**").access(ativo);
 
+        // Marking one's own notifications as read is a POST every active user makes (lab responsáveis
+        // usually have no system role and are the main audience); NotificacaoService scopes it to the
+        // session user, so the generic gestão write rule below must not catch it.
+        auth.requestMatchers(HttpMethod.POST, "/api/v1/notificacoes/leitura", "/api/v1/notificacoes/*/leitura")
+                .access(ativo);
+        // Second layer for the admin-only endpoints; the controllers still check the role themselves.
+        auth.requestMatchers("/api/v1/admin/**").access(administradorGeral);
+
         for (HttpMethod metodo : GRAVACOES) {
             auth.requestMatchers(metodo, "/api/v1/unidades", "/api/v1/unidades/**").access(administradorGeral)
                 // Cadastros the web only offers on PERFIS_ADMIN routes (CadastrosAdminView and the
