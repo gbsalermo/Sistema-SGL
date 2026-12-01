@@ -30,7 +30,7 @@ public class AlertaManutencaoAdminController {
     @ApiResponse(responseCode = "403", description = "Apenas o Administrador geral")
     @PostMapping("/execucao")
     public ResponseEntity<ResultadoRotinaAlertas> executar() {
-        // No route rule covers /api/v1/admin/**, so the role is enforced here.
+        // ApiSecurityConfig already restricts /api/v1/admin/** to the Administrador geral; this check is a second layer.
         if (!PapelPolicy.isAdministradorGeral(CurrentUser.get().papeis())) {
             throw new AccessDeniedException("Apenas o Administrador geral pode executar a rotina de alertas.");
         }

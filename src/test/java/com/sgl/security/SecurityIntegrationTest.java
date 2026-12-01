@@ -321,6 +321,41 @@ class SecurityIntegrationTest {
         return laboratorio;
     }
 
+    @Test
+    void usuarioAtivoSemPapel_marcaNotificacoesComoLidas_naoEBloqueadoPelaRegraDeGravacao() throws Exception {
+        Unidade unidade = novaUnidade();
+        Usuario semPapel = novoUsuario(unidade, Perfil.TECNICO, SituacaoUsuario.ATIVO);
+        assertThat(semPapel.getPapeis()).isEmpty();
+
+        mockMvc.perform(post("/api/v1/notificacoes/leitura")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel)))
+                .andExpect(status().is2xxSuccessful());
+        mockMvc.perform(post("/api/v1/notificacoes/" + UUID.randomUUID() + "/leitura")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel)))
+                .andExpect(status().is(org.hamcrest.Matchers.not(403)));
+    }
+
+    @Test
+    void usuarioAtivoSemPapel_execucaoManualDeAlertas_retorna403() throws Exception {
+        Unidade unidade = novaUnidade();
+        Usuario semPapel = novoUsuario(unidade, Perfil.TECNICO, SituacaoUsuario.ATIVO);
+
+        mockMvc.perform(post("/api/v1/admin/alertas-manutencao/execucao")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void administradorLocal_execucaoManualDeAlertas_retorna403() throws Exception {
+        Unidade unidade = novaUnidade();
+        Usuario administrador = novoUsuario(unidade, Perfil.ADMINISTRADOR, SituacaoUsuario.ATIVO);
+        assertThat(administrador.getPapeis()).isNotEmpty();
+
+        mockMvc.perform(post("/api/v1/admin/alertas-manutencao/execucao")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(administrador)))
+                .andExpect(status().isForbidden());
+    }
+
     private Usuario novoUsuario(Unidade unidade, Perfil perfil, SituacaoUsuario situacao) {
         Usuario usuario = new Usuario();
         usuario.setNome("Usuário " + perfil);
