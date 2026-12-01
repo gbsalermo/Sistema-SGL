@@ -22,6 +22,8 @@ public class SglMailService {
     static final String RODAPE = "Mensagem automática do Sistema SGL – Embrapa Mandioca e Fruticultura. "
             + "Não responda a este e-mail; em caso de dúvida, fale com o responsável pelo SGL.";
 
+    private static final java.util.regex.Pattern ADDRESS = java.util.regex.Pattern.compile("[\\w.+-]+@[\\w.-]+");
+
     private final JavaMailSender mailSender;
     private final SglMailProperties properties;
     private final String nomeRemetente;
@@ -53,7 +55,7 @@ public class SglMailService {
         } catch (Exception e) {
             log.error("Falha ao enviar e-mail: para={} assunto={} erro={}", mascarar(mensagem.para()),
                     mensagem.assunto(), e.getClass().getSimpleName());
-            log.debug("Detalhe da falha de envio", e);
+            log.debug("Detalhe da falha de envio: {}", mascararEnderecos(e.getMessage()));
             return false;
         }
     }
@@ -67,6 +69,12 @@ public class SglMailService {
         return "<html><body style=\"font-family:'Segoe UI',Arial,sans-serif;color:#333333;\">" + html
                 + "<p style=\"margin-top:24px;color:#888888;font-size:12px;\">" + RODAPE
                 + "</p></body></html>";
+    }
+
+    // Exception messages (e.g. "Invalid Addresses: joao@x") can carry the full recipient; the stack
+    // trace is dropped on purpose and any address in the message is masked.
+    static String mascararEnderecos(String texto) {
+        return texto == null ? "" : ADDRESS.matcher(texto).replaceAll(m -> mascarar(m.group()));
     }
 
     /** Keeps only the first character of the local part so logs do not carry full addresses. */

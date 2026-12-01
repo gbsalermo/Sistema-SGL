@@ -113,4 +113,10 @@ class SglMailServiceTest {
         assertThat(SglMailService.mascarar("joao@embrapa.br")).isEqualTo("j***@embrapa.br");
         assertThat(SglMailService.mascarar(null)).isEqualTo("***");
     }
+
+    @Test
+    void mensagemDeExcecaoNaoVazaEnderecoCompleto() {
+        assertThat(SglMailService.mascararEnderecos("Invalid Addresses: joao@embrapa.br rejected"))
+                .isEqualTo("Invalid Addresses: j***@embrapa.br rejected");
+    }
 }
