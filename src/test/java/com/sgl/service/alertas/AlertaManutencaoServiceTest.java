@@ -2,6 +2,9 @@ package com.sgl.service.alertas;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDate;
@@ -18,6 +21,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -66,6 +72,10 @@ class AlertaManutencaoServiceTest {
     @Autowired private ManutencaoEquipamentoRepository manutencaoRepository;
     @Autowired private NotificacaoRepository notificacaoRepository;
     @Autowired private AlertaManutencaoEnviadoRepository alertaRepository;
+    // Spy only to provoke a failure in the middle of a run (H2 cannot be made to fail a read on
+    // demand). It sits behind the @Transactional proxy, so the failure crosses the real transaction
+    // boundary exactly like a SQL error would; every other call delegates to the real service.
+    @MockitoSpyBean private DestinatariosAlertaService destinatariosService;
     @Autowired private RegistroAlertaManutencao registro;
     @Autowired private AlertaManutencaoService service;
     @Autowired private JdbcTemplate jdbc;
@@ -88,6 +98,7 @@ class AlertaManutencaoServiceTest {
 
     @AfterEach
     void removerDados() {
+        reset(destinatariosService);
         removerFalhaForcada();
         Set<Long> idsUsuarios = ids(usuarios.stream().map(Usuario::getId).toList());
         Set<Long> idsManutencoes = ids(manutencoes.stream().map(ManutencaoEquipamento::getId).toList());
@@ -184,6 +195,11 @@ class AlertaManutencaoServiceTest {
     private boolean registrado(ManutencaoEquipamento m, String chave) {
         return alertaRepository.existsByManutencaoIdAndTipoAlertaAndDataPrevista(m.getId(), chave,
                 m.getDataPrevista());
+    }
+
+    /** Records a milestone as already sent (an earlier day's run), without notifying anyone. */
+    private void semear(ManutencaoEquipamento m, MarcoAlerta marco) {
+        registro.gravar(m, List.of(marco), List.of());
     }
 
     private List<UUID> idsDe(List<ItemAlerta> itens) {
@@ -354,8 +370,8 @@ class AlertaManutencaoServiceTest {
         pendente("Centrífuga", l, HOJE.plusDays(60)); // NO_PRAZO
         pendente("Alheio", outroLab, HOJE.minusDays(30)); // not this person's lab
         // Their milestones were already sent on earlier days.
-        registro.registrar(proxima, new MarcoAlerta(TipoAlertaManutencao.JANELA, 0));
-        registro.registrar(atrasada, new MarcoAlerta(TipoAlertaManutencao.ATRASO, 0));
+        semear(proxima, new MarcoAlerta(TipoAlertaManutencao.JANELA, 0));
+        semear(atrasada, new MarcoAlerta(TipoAlertaManutencao.ATRASO, 0));
 
         ResumoDestinatario r = resumoDe(service.executar(HOJE), resp).orElseThrow();
 
@@ -376,10 +392,10 @@ class AlertaManutencaoServiceTest {
         ManutencaoEquipamento poucoAtrasada = pendente("Estufa", comResp, HOJE.minusDays(5));
         ManutencaoEquipamento proximaSemResp = pendente("Balança", semResp, HOJE.plusDays(10));
         pendente("Centrífuga", semResp, HOJE.plusDays(60)); // NO_PRAZO
-        registro.registrar(muitoAtrasada, new MarcoAlerta(TipoAlertaManutencao.ATRASO, 2));
-        registro.registrar(muitoAtrasada, new MarcoAlerta(TipoAlertaManutencao.ESCALONAMENTO, 0));
-        registro.registrar(poucoAtrasada, new MarcoAlerta(TipoAlertaManutencao.ATRASO, 0));
-        registro.registrar(proximaSemResp, new MarcoAlerta(TipoAlertaManutencao.JANELA, 0));
+        semear(muitoAtrasada, new MarcoAlerta(TipoAlertaManutencao.ATRASO, 2));
+        semear(muitoAtrasada, new MarcoAlerta(TipoAlertaManutencao.ESCALONAMENTO, 0));
+        semear(poucoAtrasada, new MarcoAlerta(TipoAlertaManutencao.ATRASO, 0));
+        semear(proximaSemResp, new MarcoAlerta(TipoAlertaManutencao.JANELA, 0));
 
         List<ResumoDestinatario> resumos = service.executar(HOJE);
 
@@ -391,13 +407,31 @@ class AlertaManutencaoServiceTest {
     }
 
     @Test
+    void falhaDeLeituraEmUmaManutencaoNaoPerdeOsResumosDasOutras() {
+        Usuario resp = usuario("Resp Falha", unidade);
+        ManutencaoEquipamento saudavel = pendente("Saudavel", lab("Lab A", unidade, resp), HOJE.plusDays(3));
+        Unidade unidadeQuebrada = novaUnidade();
+        pendente("Quebrada", lab("Lab B", unidadeQuebrada, usuario("Resp Quebrado", unidadeQuebrada)),
+                HOJE.plusDays(7));
+        // A repository error crossing a transactional boundary marks a surrounding transaction
+        // rollback-only; on PostgreSQL that would make the whole run throw at commit.
+        doThrow(new QueryTimeoutException("falha simulada")).when(destinatariosService)
+                .gestoresDaUnidade(unidadeQuebrada.getId());
+
+        List<ResumoDestinatario> resumos = service.executar(HOJE);
+
+        ResumoDestinatario r = resumoDe(resumos, resp).orElseThrow();
+        assertEquals(List.of(saudavel.getPublicId()), idsDe(r.avisosDeHoje()));
+    }
+
+    @Test
     void registroConcorrenteDoMesmoAlertaNaoDerrubaARotina() {
         Usuario resp = usuario("Resp Nove", unidade);
         ManutencaoEquipamento m = pendente("Estufa", lab("Lab A", unidade, resp), HOJE.plusDays(7));
         MarcoAlerta d7 = new MarcoAlerta(TipoAlertaManutencao.D7, 0);
 
-        assertTrue(registro.registrar(m, d7));
-        assertFalse(registro.registrar(m, d7));
+        semear(m, d7);
+        assertThrows(DataIntegrityViolationException.class, () -> semear(m, d7));
 
         List<ResumoDestinatario> resumos = service.executar(HOJE);
 
@@ -422,7 +456,7 @@ class AlertaManutencaoServiceTest {
         Usuario resp = usuario("Resp Dez", unidade);
         ManutencaoEquipamento m = pendente("Estufa", lab("Lab A", unidade, resp), HOJE.minusDays(14));
 
-        assertTrue(registro.registrar(m, new MarcoAlerta(TipoAlertaManutencao.ATRASO, 2)));
+        semear(m, new MarcoAlerta(TipoAlertaManutencao.ATRASO, 2));
 
         AlertaManutencaoEnviado a = alertaRepository.findAll().stream()
                 .filter(x -> x.getManutencao().getId().equals(m.getId())).findFirst().orElseThrow();

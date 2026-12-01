@@ -16,7 +16,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.sgl.model.Equipamento;
 import com.sgl.model.Laboratorio;
@@ -72,8 +71,12 @@ public class AlertaManutencaoService {
     /**
      * Reads and assembles only; every write happens per maintenance in {@link RegistroAlertaManutencao},
      * so one failing maintenance can neither lose another's notifications nor abort the run.
+     * Deliberately not wrapped in one transaction: on PostgreSQL any SQL error would abort it, fail
+     * every later read and throw at commit, losing the day's summaries (and so the e-mails). Each
+     * repository call runs in its own short transaction instead. Nothing here needs a session: the
+     * pending query fetch-joins equipment, laboratory, unit and responsável, and Usuario's papéis
+     * are EAGER.
      */
-    @Transactional(readOnly = true)
     public List<ResumoDestinatario> executar(LocalDate hoje) {
         Execucao execucao = new Execucao();
         for (ManutencaoEquipamento m : manutencaoRepository.findPendentesParaAlerta(PENDENTES)) {
