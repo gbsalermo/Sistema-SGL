@@ -21,14 +21,12 @@ import org.springframework.transaction.annotation.Transactional;
 import com.sgl.model.Equipamento;
 import com.sgl.model.Laboratorio;
 import com.sgl.model.ManutencaoEquipamento;
-import com.sgl.model.Notificacao;
 import com.sgl.model.Usuario;
 import com.sgl.model.enums.SituacaoPrazo;
 import com.sgl.model.enums.StatusManutencao;
 import com.sgl.model.enums.TipoAlertaManutencao;
-import com.sgl.model.enums.TipoReferenciaNotificacao;
+import com.sgl.repository.AlertaManutencaoEnviadoRepository;
 import com.sgl.repository.ManutencaoEquipamentoRepository;
-import com.sgl.repository.NotificacaoRepository;
 import com.sgl.service.PrazoManutencao;
 
 import lombok.RequiredArgsConstructor;
@@ -54,7 +52,7 @@ public class AlertaManutencaoService {
     private static final Comparator<ItemAlerta> POR_GRAVIDADE = Comparator.comparing(ItemAlerta::marco);
 
     private final ManutencaoEquipamentoRepository manutencaoRepository;
-    private final NotificacaoRepository notificacaoRepository;
+    private final AlertaManutencaoEnviadoRepository alertaRepository;
     private final DestinatariosAlertaService destinatariosService;
     private final RegistroAlertaManutencao registro;
 
@@ -71,7 +69,11 @@ public class AlertaManutencaoService {
         final Map<Long, Map<UUID, ItemAlerta>> avisos = new LinkedHashMap<>();
     }
 
-    @Transactional
+    /**
+     * Reads and assembles only; every write happens per maintenance in {@link RegistroAlertaManutencao},
+     * so one failing maintenance can neither lose another's notifications nor abort the run.
+     */
+    @Transactional(readOnly = true)
     public List<ResumoDestinatario> executar(LocalDate hoje) {
         Execucao execucao = new Execucao();
         for (ManutencaoEquipamento m : manutencaoRepository.findPendentesParaAlerta(PENDENTES)) {
@@ -82,7 +84,6 @@ public class AlertaManutencaoService {
                 LOG.error("Falha ao avaliar alertas da manutenção {}", m.getPublicId(), e);
             }
         }
-        notificar(execucao);
         return resumir(execucao);
     }
 
@@ -102,48 +103,51 @@ public class AlertaManutencaoService {
                 PrazoManutencao.calcular(m.getStatus(), m.getDataPrevista(), antecedencia, hoje),
                 ids(destinatarios.doResponsavel()), ids(destinatarios.gestores())));
 
-        for (MarcoAlerta marco : MarcosAlertaManutencao.doDia(m.getDataPrevista(), antecedencia, hoje)) {
-            if (!registrar(m, marco)) {
-                continue;
-            }
+        List<MarcoAlerta> novos = MarcosAlertaManutencao.doDia(m.getDataPrevista(), antecedencia, hoje).stream()
+                .filter(marco -> !alertaRepository.existsByManutencaoIdAndTipoAlertaAndDataPrevista(m.getId(),
+                        marco.chave(), m.getDataPrevista()))
+                .toList();
+        if (novos.isEmpty()) {
+            return;
+        }
+
+        // Reached by two paths (e.g. responsável who is also gestor): one aviso with the most severe milestone.
+        Map<Long, RegistroAlertaManutencao.Aviso> porUsuario = new LinkedHashMap<>();
+        List<MarcoAlerta> semDestinatario = new ArrayList<>();
+        for (MarcoAlerta marco : novos) {
             List<Usuario> destinos = marco.tipo() == TipoAlertaManutencao.ESCALONAMENTO
                     ? destinatarios.gestores()
                     : destinatarios.doResponsavel();
             if (destinos.isEmpty()) {
-                // Recorded anyway: otherwise the same alert would be retried (and logged) every day.
-                LOG.warn("Alerta {} da manutenção {} sem destinatário (laboratório {})", marco.chave(),
-                        m.getPublicId(), lab.getPublicId());
-                continue;
+                semDestinatario.add(marco);
             }
             ItemAlerta aviso = item.comMarco(marco.tipo());
             for (Usuario u : destinos) {
-                execucao.usuarios.put(u.getId(), u);
-                // Reached by two paths (e.g. responsável who is also gestor): keep the most severe.
-                execucao.avisos.computeIfAbsent(u.getId(), id -> new LinkedHashMap<>())
-                        .merge(aviso.manutencaoId(), aviso, (a, b) -> POR_GRAVIDADE.compare(a, b) >= 0 ? a : b);
+                porUsuario.merge(u.getId(), new RegistroAlertaManutencao.Aviso(u, aviso),
+                        (a, b) -> POR_GRAVIDADE.compare(a.item(), b.item()) >= 0 ? a : b);
             }
         }
-    }
 
-    /** False when the alert was already recorded, by an earlier run or by a concurrent one. */
-    private boolean registrar(ManutencaoEquipamento m, MarcoAlerta marco) {
         try {
-            return registro.registrar(m, marco);
+            // Recorded even without recipients: otherwise the same alert would be retried every day.
+            registro.gravar(m, novos, List.copyOf(porUsuario.values()));
         } catch (DataIntegrityViolationException e) {
-            LOG.info("Alerta {} da manutenção {} já registrado por outra execução", marco.chave(), m.getPublicId());
-            return false;
+            LOG.warn("Alertas da manutenção {} não gravados (já registrados por outra execução ou dado inválido): {}",
+                    m.getPublicId(), e.getMostSpecificCause().getMessage());
+            return;
+        } catch (RuntimeException e) {
+            LOG.error("Falha ao gravar alertas da manutenção {}; nova tentativa na próxima execução",
+                    m.getPublicId(), e);
+            return;
         }
-    }
 
-    private void notificar(Execucao execucao) {
-        List<Notificacao> notificacoes = new ArrayList<>();
-        execucao.avisos.forEach((usuarioId, itens) -> itens.values().forEach(item -> notificacoes.add(
-                Notificacao.builder().destinatario(execucao.usuarios.get(usuarioId))
-                        .titulo(TextoAlertaManutencao.titulo(item))
-                        .mensagem(TextoAlertaManutencao.mensagem(item))
-                        .referenciaTipo(TipoReferenciaNotificacao.EQUIPAMENTO)
-                        .referenciaId(item.equipamentoId()).build())));
-        notificacaoRepository.saveAll(notificacoes);
+        semDestinatario.forEach(marco -> LOG.warn("Alerta {} da manutenção {} sem destinatário (laboratório {})",
+                marco.chave(), m.getPublicId(), lab.getPublicId()));
+        porUsuario.forEach((usuarioId, aviso) -> {
+            execucao.usuarios.put(usuarioId, aviso.destinatario());
+            execucao.avisos.computeIfAbsent(usuarioId, id -> new LinkedHashMap<>())
+                    .put(aviso.item().manutencaoId(), aviso.item());
+        });
     }
 
     private List<ResumoDestinatario> resumir(Execucao execucao) {

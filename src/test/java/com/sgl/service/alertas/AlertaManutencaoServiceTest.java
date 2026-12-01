@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.sgl.corporate.CorporateGatewayTestConfig;
@@ -67,6 +68,7 @@ class AlertaManutencaoServiceTest {
     @Autowired private AlertaManutencaoEnviadoRepository alertaRepository;
     @Autowired private RegistroAlertaManutencao registro;
     @Autowired private AlertaManutencaoService service;
+    @Autowired private JdbcTemplate jdbc;
 
     private final List<Unidade> unidades = new ArrayList<>();
     private final List<Usuario> usuarios = new ArrayList<>();
@@ -86,6 +88,7 @@ class AlertaManutencaoServiceTest {
 
     @AfterEach
     void removerDados() {
+        removerFalhaForcada();
         Set<Long> idsUsuarios = ids(usuarios.stream().map(Usuario::getId).toList());
         Set<Long> idsManutencoes = ids(manutencoes.stream().map(ManutencaoEquipamento::getId).toList());
         notificacaoRepository.deleteAll(notificacaoRepository.findAll().stream()
@@ -97,6 +100,18 @@ class AlertaManutencaoServiceTest {
         laboratorios.forEach(l -> laboratorioRepository.deleteById(l.getId()));
         usuarios.forEach(u -> usuarioRepository.deleteById(u.getId()));
         unidades.forEach(u -> unidadeRepository.deleteById(u.getId()));
+    }
+
+    private static final String FALHA_FORCADA = "ck_teste_falha_notificacao";
+
+    /** A real DB failure (CHECK violation) on every notification that points to this equipment. */
+    private void forcarFalhaAoNotificar(Equipamento e) {
+        jdbc.execute("ALTER TABLE notificacoes ADD CONSTRAINT " + FALHA_FORCADA
+                + " CHECK (referencia_id IS NULL OR referencia_id <> CAST('" + e.getPublicId() + "' AS UUID))");
+    }
+
+    private void removerFalhaForcada() {
+        jdbc.execute("ALTER TABLE notificacoes DROP CONSTRAINT IF EXISTS " + FALHA_FORCADA);
     }
 
     private static Set<Long> ids(List<Long> ids) {
@@ -413,5 +428,32 @@ class AlertaManutencaoServiceTest {
                 .filter(x -> x.getManutencao().getId().equals(m.getId())).findFirst().orElseThrow();
         assertEquals("ATRASO_SEMANA_2", a.getTipoAlerta());
         assertEquals(m.getDataPrevista(), a.getDataPrevista());
+    }
+
+    @Test
+    void falhaAoGravarNotificacaoNaoMarcaOAlertaComoEnviado() {
+        Usuario resp = usuario("Resp Onze", unidade);
+        Laboratorio l = lab("Lab A", unidade, resp);
+        ManutencaoEquipamento quebrada = pendente("Autoclave", l, HOJE.plusDays(5));
+        ManutencaoEquipamento ok = pendente("Estufa", l, HOJE.plusDays(6));
+        forcarFalhaAoNotificar(quebrada.getEquipamento());
+
+        List<ResumoDestinatario> resumos = service.executar(HOJE);
+
+        // The failing maintenance rolled back as a unit: no "sent" row, no notification.
+        assertFalse(registrado(quebrada, "D7"));
+        // The other maintenance of the same run went through.
+        assertTrue(registrado(ok, "D7"));
+        ResumoDestinatario r = resumoDe(resumos, resp).orElseThrow();
+        assertEquals(List.of(ok.getPublicId()), idsDe(r.avisosDeHoje()));
+        assertEquals(List.of(ok.getEquipamento().getPublicId()),
+                notificacoesDe(resp).stream().map(Notificacao::getReferenciaId).toList());
+
+        // Not marked as sent, so the next run delivers it.
+        removerFalhaForcada();
+        List<ResumoDestinatario> depois = service.executar(HOJE);
+        assertEquals(List.of(quebrada.getPublicId()), idsDe(resumoDe(depois, resp).orElseThrow().avisosDeHoje()));
+        assertTrue(registrado(quebrada, "D7"));
+        assertEquals(2, notificacoesDe(resp).size());
     }
 }
