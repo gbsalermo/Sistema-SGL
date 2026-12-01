@@ -53,6 +53,23 @@ class NotificacaoRepositoryTest {
     }
 
     @Test
+    void criadaEmUsaOMesmoRelogioUtcDeLidaEm() {
+        Usuario a = novoUsuario(930001);
+        java.util.TimeZone original = java.util.TimeZone.getDefault();
+        // A non-UTC JVM zone is what made LocalDateTime.now() disagree with the UTC Clock stamping lidaEm.
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Pacific/Kiritimati"));
+        try {
+            Notificacao n = notificar(a, null);
+
+            long diferenca = java.time.Duration.between(n.getCriadaEm(),
+                    LocalDateTime.now(java.time.ZoneOffset.UTC)).abs().toMinutes();
+            org.junit.jupiter.api.Assertions.assertTrue(diferenca < 2, "criadaEm deve estar em UTC");
+        } finally {
+            java.util.TimeZone.setDefault(original);
+        }
+    }
+
+    @Test
     void contaSoNaoLidasDoProprioDestinatario() {
         Usuario a = novoUsuario(930001);
         Usuario b = novoUsuario(930001);

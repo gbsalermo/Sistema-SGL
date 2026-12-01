@@ -2,6 +2,7 @@ package com.sgl.model;
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 import com.sgl.model.enums.TipoReferenciaNotificacao;
@@ -73,7 +74,8 @@ public class Notificacao implements Serializable {
             publicId = UUID.randomUUID();
         }
         if (criadaEm == null) {
-            criadaEm = LocalDateTime.now();
+            // Entities cannot inject the app Clock; it is UTC, the same zone lidaEm is stamped in.
+            criadaEm = LocalDateTime.now(ZoneOffset.UTC);
         }
     }
 }
