@@ -21,8 +21,8 @@ public final class MarcosAlertaManutencao {
         List<MarcoAlerta> marcos = new ArrayList<>();
         if (dias > DIAS_D7 && dias <= antecedenciaDias) {
             marcos.add(new MarcoAlerta(TipoAlertaManutencao.JANELA, 0));
-        } else if (dias > 0 && dias <= Math.min(DIAS_D7, antecedenciaDias)) {
-            // D7 never fires earlier than the configured lead time
+        } else if (dias > 0 && dias <= DIAS_D7) {
+            // D7 is independent of the lead time: a short lead time only removes JANELA
             marcos.add(new MarcoAlerta(TipoAlertaManutencao.D7, 0));
         } else if (dias == 0) {
             marcos.add(new MarcoAlerta(TipoAlertaManutencao.D0, 0));

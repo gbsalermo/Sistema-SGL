@@ -59,9 +59,10 @@ class MarcosAlertaManutencaoTest {
     }
 
     @Test
-    void shortAntecedenceNarrowsTheWindow() {
-        assertThat(com(6, 5)).isEmpty();
+    void shortAntecedenceOnlyRemovesTheWindow() {
+        assertThat(com(6, 5)).containsExactly(new MarcoAlerta(D7, 0));
         assertThat(com(5, 5)).containsExactly(new MarcoAlerta(D7, 0));
+        assertThat(com(8, 5)).isEmpty();
     }
 
     @Test
