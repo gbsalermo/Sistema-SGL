@@ -51,19 +51,4 @@ public class RegistroAlertaManutencao {
         // Flush inside this transaction so constraint violations surface here, not at commit time.
         alertaRepository.flush();
     }
-
-    /**
-     * Records a single milestone without notifying. Returns false when it was already recorded.
-     * Used to seed state (e.g. alerts sent before) and by tests.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean registrar(ManutencaoEquipamento manutencao, MarcoAlerta marco) {
-        if (alertaRepository.existsByManutencaoIdAndTipoAlertaAndDataPrevista(manutencao.getId(), marco.chave(),
-                manutencao.getDataPrevista())) {
-            return false;
-        }
-        alertaRepository.saveAndFlush(AlertaManutencaoEnviado.builder().manutencao(manutencao)
-                .tipoAlerta(marco.chave()).dataPrevista(manutencao.getDataPrevista()).build());
-        return true;
-    }
 }

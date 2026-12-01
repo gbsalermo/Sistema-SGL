@@ -9,7 +9,8 @@ import java.util.List;
 /** Pure calculator of the alert milestones a pending maintenance is at on a given day. */
 public final class MarcosAlertaManutencao {
 
-    private static final int DIAS_D7 = 7;
+    private static final int DIAS_POR_SEMANA = 7;
+    private static final int DIAS_D7 = DIAS_POR_SEMANA;
     private static final int ATRASO_ESCALONAMENTO = 15;
 
     private MarcosAlertaManutencao() {
@@ -28,7 +29,7 @@ public final class MarcosAlertaManutencao {
             marcos.add(new MarcoAlerta(TipoAlertaManutencao.D0, 0));
         } else if (dias < 0) {
             long atraso = -dias;
-            marcos.add(new MarcoAlerta(TipoAlertaManutencao.ATRASO, (int) (atraso / 7)));
+            marcos.add(new MarcoAlerta(TipoAlertaManutencao.ATRASO, (int) (atraso / DIAS_POR_SEMANA)));
             if (atraso >= ATRASO_ESCALONAMENTO) {
                 marcos.add(new MarcoAlerta(TipoAlertaManutencao.ESCALONAMENTO, 0));
             }

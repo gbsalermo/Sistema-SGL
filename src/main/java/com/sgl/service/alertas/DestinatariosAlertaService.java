@@ -39,6 +39,9 @@ public class DestinatariosAlertaService {
     /**
      * Same as {@link #resolver(Laboratorio)} with the unit's gestores already loaded, so a run over
      * many labs queries them once per unit instead of once per lab.
+     *
+     * <p>Precondition: {@code laboratorio.getResponsavel()} must already be loaded (e.g. fetch-joined),
+     * because this method is not transactional and would otherwise hit a lazy-loading error.
      */
     public DestinatariosAlerta resolver(Laboratorio laboratorio, List<Usuario> gestores) {
         Usuario responsavel = laboratorio.getResponsavel();

@@ -55,7 +55,7 @@ class DestinatariosAlertaServiceTest {
     private Usuario usuario(String nome, Unidade un, boolean ativo, SituacaoUsuario situacao, PapelSistema... papeis) {
         Usuario u = new Usuario();
         u.setNome(nome);
-        // Perfil (legado) ainda é exigido pelo Usuario nos fixtures de teste.
+        // Perfil (legacy) is still required by Usuario in test fixtures.
         u.setPerfil(Perfil.GESTOR);
         u.substituirPapeis(Set.of(papeis));
         u.setUnidade(un);
@@ -115,7 +115,7 @@ class DestinatariosAlertaServiceTest {
     void gestorEAdministradorLocalDaUnidadeContam() {
         Usuario g = usuario("A Gestor", unidade, true, SituacaoUsuario.ATIVO, PapelSistema.GESTOR);
         Usuario al = usuario("B Local", unidade, true, SituacaoUsuario.ATIVO, PapelSistema.ADMINISTRADOR_LOCAL);
-        // Dois papéis de gestão não duplicam o usuário.
+        // Two management roles must not duplicate the user.
         Usuario ambos = usuario("C Ambos", unidade, true, SituacaoUsuario.ATIVO,
                 PapelSistema.GESTOR, PapelSistema.ADMINISTRADOR_LOCAL);
 

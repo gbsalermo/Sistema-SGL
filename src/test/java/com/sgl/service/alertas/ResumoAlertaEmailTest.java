@@ -72,4 +72,19 @@ class ResumoAlertaEmailTest {
 
         assertThat(email.html()).contains("Estufa &lt;b&gt;&amp;").doesNotContain("<b>");
     }
+
+    @Test
+    void escapaONomeEAUrlBase() {
+        ItemAlerta a = item("Autoclave", TipoManutencao.CALIBRACAO, LocalDate.of(2026, 11, 16), -15);
+        ResumoDestinatario r = new ResumoDestinatario(UUID.randomUUID(), "<script>alert(1)</script> & Cia",
+                "maria@embrapa.br", List.of(a), List.of());
+
+        MensagemEmail email = montador.montar(r, "https://x\"><img src=y>");
+
+        assertThat(email.html())
+                .doesNotContain("<script>")
+                .contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; Cia")
+                .doesNotContain("<img src=y>")
+                .contains("href=\"https://x&quot;&gt;&lt;img src=y&gt;\"");
+    }
 }
