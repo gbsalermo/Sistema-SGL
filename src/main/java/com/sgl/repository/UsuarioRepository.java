@@ -60,6 +60,21 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long>{
     long contarAtivosComPapelNaUnidade(@Param("papel") PapelSistema papel,
                                        @Param("unidadePublicId") UUID unidadePublicId);
 
+    // Maintenance-alert recipients: only active, approved users of the lab's own unit. A global
+    // administrator of another unit never matches because the unit filter comes first.
+    @EntityGraph(attributePaths = {"papeis"})
+    @Query("""
+            SELECT DISTINCT u
+            FROM Usuario u JOIN u.papeis p
+            WHERE u.unidade.id = :unidadeId
+              AND p IN :papeis
+              AND u.ativo = true
+              AND u.situacao = com.sgl.model.enums.SituacaoUsuario.ATIVO
+            ORDER BY u.nome
+            """)
+    List<Usuario> findGestoresDaUnidade(@Param("unidadeId") Long unidadeId,
+                                        @Param("papeis") Collection<PapelSistema> papeis);
+
     List<Usuario> findByMatriculaIn(Collection<String> matriculas);
     List<Usuario> findByCpfIn(Collection<String> cpfs);
     List<Usuario> findBySituacaoAndUnidadePublicId(SituacaoUsuario situacao, UUID unidadePublicId);
