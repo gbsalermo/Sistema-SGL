@@ -340,53 +340,37 @@ Isso permite que os relatórios apoiem tanto o **acompanhamento cotidiano dos la
 
 ## Identidade e controle de acesso
 
-```text
-login corporativo (autenticacaoapi + Empregado/Colaboradorapi)  ✅
-sessão JWT própria (HS256, 5 h, só publicId)                     ✅
-usuário recarregado do banco a cada requisição                   ✅
-Unidade derivada da sessão                                       ✅
-X-SGL-Unidade-Id aceito só do ADMINISTRADOR_GERAL                ✅
-pendentes, aprovação, recusa e importação pela gestão            ✅
-regras de concessão de perfil (PerfilPolicy)                     ✅
-log de auditoria (logger sgl.auditoria)                          ✅
-matriz completa de permissões por módulo                         ⏳ roadmap item 1
-```
+O SGL utiliza a **identidade institucional da Embrapa** para autenticar pessoas e reconhecer sua Unidade de atuação. A API valida as credenciais nos serviços corporativos, consulta os dados institucionais e mantém o cadastro local sincronizado. A autenticação resulta em uma sessão própria do SGL, enquanto **permissões, vínculo com a Unidade e situação do usuário são verificados no backend**.
 
-O fluxo atual de autenticação e seus testes estão mapeados no [dossiê técnico](docs/DOSSIE_PROJETO_SGL.md). Planos de autenticação datados permanecem como contexto histórico, não substituem o código da `release`.
+### Autenticação e sessão
 
-### Autenticação corporativa
+O fluxo corporativo reúne `autenticacaoapi` e os serviços de pessoas (Empregado/Colaborador), com três endpoints principais: `POST /api/v1/auth/login`, `GET /api/v1/auth/me` e `GET /api/v1/auth/config`.
 
-- `POST /api/v1/auth/login` valida login de rede (ou CPF, para colaboradores) e senha na `autenticacaoapi`, resolve a pessoa na Empregadoapi/Colaboradorapi, sincroniza o `Usuario` e devolve o JWT. **Empregado novo** pode ser registrado como `ATIVO` com perfil sugerido; **colaborador/estagiário novo** recebe `PENDENTE_VINCULACAO` até a regularização pela Gestão. Pessoa importada pela Gestão pode ser criada ativa, respeitando concessão de perfis e vínculos.
-- `GET /api/v1/auth/me` devolve o usuário da sessão; `GET /api/v1/auth/config` informa se o login DEV está ativo.
-- `POST /api/v1/auth/dev-login` existe **só** nos perfis `dev` e `demo` e aceita apenas usuários de origem `DEV` (massa de exemplo). No frontend local, o botão **Entrar como desenvolvedor** utiliza o **login curto, sem senha**; sua exibição depende de `GET /api/v1/auth/config` retornar `devLoginAtivo: true`. O botão normal **Entrar** continua usando a autenticação corporativa.
-- O CPF nunca sai em resposta HTTP do SGL; nos logs aparece sempre mascarado. Senha nunca é gravada nem logada.
-- "Sair" é feito no cliente (o JWT é descartado); um token roubado vale até expirar (5 h), mas deixa de funcionar na hora se o usuário for desativado.
+Depois do login, a API emite um **JWT HS256 com validade de cinco horas**, contendo somente o identificador público da pessoa. A cada requisição autenticada, o usuário é consultado novamente no banco: alterações de papéis, aprovação, bloqueio ou desativação passam a valer sem exigir um novo token. O token identifica a pessoa; não transporta CPF, Unidade nem papéis.
 
-Variáveis de ambiente (nenhum valor real em arquivo versionado):
+Empregados reconhecidos pela integração corporativa podem iniciar como usuários ativos, conforme as regras de provisionamento. Colaboradores e estagiários novos aguardam **aprovação de vinculação**, antes de acessar as operações do sistema. O cadastro e a liberação ficam vinculados à Unidade habilitada na instituição.
 
-```text
-SPRING_PROFILES_ACTIVE     sem padrão: dev/demo só em máquina de desenvolvimento ou apresentação
-SGL_CORPORATE_BASE_URL     gateway das APIs corporativas (padrão dev: https://api-gateway-devhomol.nuvem.ti.embrapa.br)
-SGL_CORPORATE_AMBIENTE     h (homologação) ou p (produção)
-SGL_CORPORATE_USERNAME     usuário de sistema (Basic Auth)
-SGL_CORPORATE_PASSWORD     senha do usuário de sistema
-SGL_JWT_SECRET             segredo HS256 com 32+ bytes (o valor padrão de dev não serve para produção)
-SGL_PRIMEIRO_LOGIN_ADMIN   true só no primeiro deploy: o primeiro login vira ADMINISTRADOR_GERAL (uso único; padrão false)
-```
+### Papéis, categoria e permissões
 
-Em `dev` e `demo` a aplicação sobe sem as credenciais corporativas; nesse caso o login corporativo responde 503 e o login DEV continua disponível.
+O modelo separa **papéis de sistema acumuláveis** (`GESTOR`, `ADMINISTRADOR_LOCAL` e `ADMINISTRADOR_GERAL`) da **categoria profissional** da pessoa (técnico, analista, pesquisador ou estagiário). A categoria descreve sua atuação institucional; os papéis concedem responsabilidades de gestão. Essa separação evita confundir cargo, atuação no laboratório e autoridade administrativa.
 
-Primeiro acesso de um ambiente novo: subir com `SGL_PRIMEIRO_LOGIN_ADMIN=true`, entrar com a própria conta da Embrapa (vira Administrador geral) e desligar a variável no deploy seguinte. Depois disso, a variável não tem mais efeito enquanto existir algum `ADMINISTRADOR_GERAL`, ativo ou não.
+A API aplica as permissões por rota e por regra de negócio: a administração de cadastros é restrita aos administradores; os fluxos de gestão exigem os papéis correspondentes; e as solicitações permitidas a usuários operacionais são validadas com a identidade de quem realmente está autenticado. Concessão e retirada de papéis têm regras próprias, incluindo proteção contra autoadministração e remoção indevida dos últimos administradores.
 
-O Administrador geral habilita novas Unidades em `POST /api/v1/unidades/habilitar` (lista em `GET /api/v1/unidades/corporativas`); login de pessoa de Unidade não habilitada é recusado com `UNIDADE_NAO_HABILITADA`.
+A **Unidade em operação é derivada da sessão autenticada**. O cabeçalho `X-SGL-Unidade-Id` não permite a usuários comuns trocar de Unidade; apenas o administrador geral pode selecionar outra Unidade existente. As consultas e alterações com escopo institucional aplicam o contexto resolvido pelo backend.
 
-Regras de servidor além da autenticação:
+### Equipes e responsabilidades por laboratório
 
-- `POST/PUT/DELETE /api/v1/unidades`: só `ADMINISTRADOR_GERAL`.
-- Vínculos operacionais, laboratório-base, estágios e edição de usuários: só gestão, respeitando a regra de concessão de perfis; ninguém altera o próprio perfil, situação ou laboratório.
-- Rotas que ainda recebem o usuário que age (`usuarioId` no corpo ou na query: pedidos, movimentações de estoque, prorrogações, correção de código SEG, observações de estágio) recusam com 403 qualquer valor diferente do usuário da sessão.
-- A matriz completa de permissões por módulo continua sendo o item 1 do roadmap.
+Cada pessoa pode integrar **mais de uma equipe de laboratório**, por associação regular ou por vínculo operacional temporário. O responsável por um laboratório pode organizar sua equipe, incorporar pessoas, aprovar pendentes para aquele laboratório e administrar acessos temporários, sempre respeitando sua Unidade. Essa responsabilidade deriva da associação ao laboratório: **não equivale a receber o papel de Gestor ou Administrador**.
 
+A gestão administrativa conserva controles mais amplos de usuários, papéis e cadastros. O histórico de vínculos, o escopo por laboratório e os registros de auditoria dão suporte à rastreabilidade das alterações de acesso.
+
+### Ambientes e configuração
+
+O login de demonstração não substitui a autenticação institucional: existe somente nos perfis `dev` e `demo` e suas rotas exigem acesso a partir da própria máquina. O backend de produção utiliza as credenciais corporativas e a configuração segura do JWT, sem depender dos usuários fictícios da DEMO.
+
+Variáveis relevantes: `SGL_CORPORATE_BASE_URL`, `SGL_CORPORATE_AMBIENTE`, `SGL_CORPORATE_USERNAME`, `SGL_CORPORATE_PASSWORD`, `SGL_JWT_SECRET`, `SGL_CORS_ALLOWED_ORIGINS` e `SGL_PRIMEIRO_LOGIN_ADMIN`. Valores e segredos reais não são versionados. A opção de primeiro administrador é reservada à inicialização controlada de um ambiente novo.
+
+Os detalhes de implementação ficam nos filtros de segurança, políticas de papéis e serviços de autenticação. A **homologação integrada da matriz de permissões, dos acessos entre Unidades e dos cenários negativos** continua sendo parte da avaliação de qualidade do sistema; a existência das regras no código não substitui os testes em ambiente representativo.
 ---
 
 ## Banco e migrations
