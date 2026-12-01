@@ -7,6 +7,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -173,6 +174,21 @@ public class RestExceptionHandler {
         );
     }
     
+    // Raised when an entity with @Version was changed by someone else between read and write.
+    // It is not a server fault: the user just needs to reload and repeat the action.
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<ApiError> handleOptimisticLock(
+            OptimisticLockingFailureException ex,
+            HttpServletRequest request) {
+
+        return buildResponse(
+                HttpStatus.CONFLICT,
+                "Alteração concorrente",
+                "Este registro foi alterado por outra pessoa. Recarregue a página e tente de novo.",
+                request.getRequestURI()
+        );
+    }
+
     @ExceptionHandler({
             BusinessRuleException.class,
             IllegalArgumentException.class
