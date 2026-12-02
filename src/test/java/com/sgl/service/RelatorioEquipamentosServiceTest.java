@@ -317,4 +317,27 @@ class RelatorioEquipamentosServiceTest {
         assertEquals(1, r.total().quantidade());
         assertEquals(SituacaoPrazo.ATRASADA, r.grupos().get(0).itens().get(0).situacaoPrazo());
     }
+
+    // Revisão final (I1): nome de equipamento não é único. Duas "Estufa" do mesmo laboratório
+    // precisam sair em grupos separados, com o patrimônio no rótulo para distingui-las.
+    @Test
+    void equipamentosComOMesmoNomeFicamEmGruposSeparados() {
+        Equipamento estufaA = Equipamento.builder().id(21L).publicId(UUID.randomUUID()).laboratorio(laboratorio)
+                .nome("Estufa").patrimonio("ENT-1").situacao(SituacaoEquipamento.EM_USO).build();
+        Equipamento estufaB = Equipamento.builder().id(22L).publicId(UUID.randomUUID()).laboratorio(laboratorio)
+                .nome("estufa").patrimonio("ENT-2").situacao(SituacaoEquipamento.EM_USO).build();
+        ManutencaoEquipamento ma = manutencao(estufaA, TipoManutencao.CORRETIVA, StatusManutencao.CONCLUIDA, null, "2026-11-01", "2026-11-02");
+        ma.setCusto(new BigDecimal("100.00"));
+        ManutencaoEquipamento mb = manutencao(estufaB, TipoManutencao.CORRETIVA, StatusManutencao.CONCLUIDA, null, "2026-11-03", "2026-11-04");
+        mb.setCusto(new BigDecimal("40.00"));
+
+        RelatorioManutencoesResponseDTO r = gerarManutencoesDoLab(List.of(ma, mb));
+
+        assertEquals(2, r.grupos().size());
+        assertEquals(List.of("Estufa — patrimônio ENT-1", "estufa — patrimônio ENT-2"),
+                r.grupos().stream().map(GrupoRelatorioManutencaoDTO::nome).toList());
+        assertEquals(estufaA.getPublicId(), r.grupos().get(0).id());
+        assertEquals(0, new BigDecimal("100.00").compareTo(r.grupos().get(0).custoTotal()));
+        assertNull(r.total().id());
+    }
 }

@@ -240,13 +240,20 @@ public class RelatorioEquipamentosExportacaoService {
             resumo.setDisplayGridlines(false);
             titulo(resumo, estilos, "SGL — Resumo por " + (r.agrupamento() == AgrupamentoRelatorioManutencao.LABORATORIO
                     ? "laboratório" : "equipamento"), r.geradoEm(), COLUNAS_RESUMO.length);
-            int cabResumo = 3;
-            int lr = cabecalhoXlsx(resumo, estilos, cabResumo, COLUNAS_RESUMO);
+            // Os mesmos filtros da aba de manutenções, para a aba se explicar sozinha.
+            int lr = 3;
+            for (String filtro : filtros) {
+                resumo.createRow(lr++).createCell(0).setCellValue(filtro);
+            }
+            int cabResumo = lr + 1;
+            lr = cabecalhoXlsx(resumo, estilos, cabResumo, COLUNAS_RESUMO);
             for (GrupoRelatorioManutencaoDTO g : r.grupos()) {
                 linhaResumo(resumo.createRow(lr++), g, estilos);
             }
+            // O autofiltro termina antes da linha Total: ordenar por custo não a mistura aos grupos.
+            int fimDosGrupos = lr;
             linhaResumo(resumo.createRow(lr++), r.total(), estilos);
-            finalizarAba(resumo, cabResumo, lr, COLUNAS_RESUMO.length);
+            finalizarAba(resumo, cabResumo, fimDosGrupos, COLUNAS_RESUMO.length);
 
             wb.write(out);
             return out.toByteArray();

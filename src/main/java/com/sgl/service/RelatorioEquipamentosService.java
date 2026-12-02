@@ -14,7 +14,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.TreeMap;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -154,7 +153,9 @@ public class RelatorioEquipamentosService {
         LocalDate hoje = PrazoManutencao.hoje(clock);
 
         List<ItemRelatorioManutencaoDTO> itens = new ArrayList<>();
-        Map<String, List<ItemRelatorioManutencaoDTO>> grupos = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        // Agrupa pelo id (equipamento ou laboratório), não pelo nome: nomes se repetem ("Estufa" ×2).
+        Map<UUID, List<ItemRelatorioManutencaoDTO>> grupos = new LinkedHashMap<>();
+        Map<UUID, String> rotulos = new LinkedHashMap<>();
         for (ManutencaoEquipamento m : manutencaoRepository.findParaRelatorio(unidadeId, labDoEscopo)) {
             if (equipamento != null && !equipamento.getPublicId().equals(m.getEquipamento().getPublicId())) {
                 continue;
@@ -168,21 +169,26 @@ public class RelatorioEquipamentosService {
                 continue;
             }
             itens.add(item);
-            String chave = modo == AgrupamentoRelatorioManutencao.LABORATORIO ? item.laboratorioNome() : item.equipamentoNome();
+            boolean porLaboratorio = modo == AgrupamentoRelatorioManutencao.LABORATORIO;
+            UUID chave = porLaboratorio ? m.getEquipamento().getLaboratorio().getPublicId() : m.getEquipamento().getPublicId();
+            rotulos.putIfAbsent(chave, porLaboratorio ? item.laboratorioNome() : rotuloEquipamento(m.getEquipamento()));
             grupos.computeIfAbsent(chave, k -> new ArrayList<>()).add(item);
         }
 
         List<GrupoRelatorioManutencaoDTO> resultado = new ArrayList<>();
-        grupos.forEach((nome, lista) -> {
+        grupos.forEach((id, lista) -> {
             // Dentro do grupo: mais recente primeiro; sem data de referência por último.
             lista.sort(Comparator.comparing(RelatorioEquipamentosService::dataDeReferencia,
                     Comparator.nullsLast(Comparator.reverseOrder())));
-            resultado.add(totalizar(nome, lista, true));
+            resultado.add(totalizar(id, rotulos.get(id), lista, true));
         });
+        // Grupos em ordem alfabética do rótulo (sem diferenciar maiúsculas); empate pelo id, para ser estável.
+        resultado.sort(Comparator.comparing(GrupoRelatorioManutencaoDTO::nome, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(g -> g.id().toString()));
         return new RelatorioManutencoesResponseDTO(agora(), inicio, fim,
                 laboratorio == null ? null : laboratorio.getNome(),
                 equipamento == null ? null : equipamento.getNome(),
-                tipo, status, situacaoPrazo, modo, totalizar("Total", itens, false), resultado);
+                tipo, status, situacaoPrazo, modo, totalizar(null, "Total", itens, false), resultado);
     }
 
     private ItemRelatorioManutencaoDTO paraItem(ManutencaoEquipamento m, LocalDate hoje) {
@@ -215,7 +221,8 @@ public class RelatorioEquipamentosService {
     }
 
     /** Soma as linhas de um grupo; {@code comItens=false} monta o total geral (sem repetir as linhas). */
-    private static GrupoRelatorioManutencaoDTO totalizar(String nome, List<ItemRelatorioManutencaoDTO> itens, boolean comItens) {
+    private static GrupoRelatorioManutencaoDTO totalizar(UUID id, String nome, List<ItemRelatorioManutencaoDTO> itens,
+            boolean comItens) {
         Map<TipoManutencao, Long> porTipo = new EnumMap<>(TipoManutencao.class);
         for (TipoManutencao t : TipoManutencao.values()) {
             porTipo.put(t, 0L);
@@ -238,8 +245,19 @@ public class RelatorioEquipamentosService {
         // Sem nenhuma preventiva/calibração para comparar, o percentual fica nulo (a tela mostra "—").
         BigDecimal percentual = base == 0 ? null
                 : BigDecimal.valueOf(noPrazo * 100L).divide(BigDecimal.valueOf(base), 1, RoundingMode.HALF_UP);
-        return new GrupoRelatorioManutencaoDTO(nome, itens.size(), porTipo, custo, dias, percentual,
+        return new GrupoRelatorioManutencaoDTO(id, nome, itens.size(), porTipo, custo, dias, percentual,
                 comItens ? List.copyOf(itens) : List.of());
+    }
+
+    /** Rótulo do grupo de um equipamento: o nome e, quando houver, patrimônio ou nº de série. */
+    private static String rotuloEquipamento(Equipamento e) {
+        if (e.getPatrimonio() != null && !e.getPatrimonio().isBlank()) {
+            return e.getNome() + " — patrimônio " + e.getPatrimonio();
+        }
+        if (e.getNumeroSerie() != null && !e.getNumeroSerie().isBlank()) {
+            return e.getNome() + " — nº de série " + e.getNumeroSerie();
+        }
+        return e.getNome();
     }
 
     /** A data que posiciona a manutenção no tempo: abertura, senão prevista, senão conclusão. */

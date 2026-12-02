@@ -66,9 +66,9 @@ class RelatorioEquipamentosExportacaoServiceTest {
                 TipoManutencao.CORRETIVA, StatusManutencao.CONCLUIDA, null, LocalDate.of(2026, 11, 1),
                 LocalDate.of(2026, 11, 4), true, 3, null, null, null, null, null, null);
         List<ItemRelatorioManutencaoDTO> itens = vazio ? List.of() : List.of(item);
-        GrupoRelatorioManutencaoDTO grupo = new GrupoRelatorioManutencaoDTO("Balança", itens.size(),
+        GrupoRelatorioManutencaoDTO grupo = new GrupoRelatorioManutencaoDTO(UUID.randomUUID(), "Balança", itens.size(),
                 porTipo(itens.size()), BigDecimal.ZERO, vazio ? 0 : 3, null, itens);
-        GrupoRelatorioManutencaoDTO total = new GrupoRelatorioManutencaoDTO("Total", itens.size(),
+        GrupoRelatorioManutencaoDTO total = new GrupoRelatorioManutencaoDTO(null, "Total", itens.size(),
                 porTipo(itens.size()), BigDecimal.ZERO, vazio ? 0 : 3, null, List.of());
         return new RelatorioManutencoesResponseDTO(GERADO, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30),
                 "Lab Química", null, null, null, null, AgrupamentoRelatorioManutencao.EQUIPAMENTO, total,
@@ -142,6 +142,26 @@ class RelatorioEquipamentosExportacaoServiceTest {
             assertTrue(colunaNoPrazo >= 0, "coluna 'No prazo (%)' não encontrada");
             Row primeiroGrupo = resumo.getRow(cabecalho.getRowNum() + 1);
             assertEquals("—", primeiroGrupo.getCell(colunaNoPrazo).toString());
+        }
+    }
+
+    // Revisão final (M2): a aba de resumo também mostra os filtros, e o autofiltro não inclui a
+    // linha Total (senão, ao ordenar por custo, o Total iria parar no meio da tabela).
+    @Test
+    void resumoTemFiltrosNoTopoEAutofiltroSemALinhaTotal() throws Exception {
+        try (XSSFWorkbook wb = abrir(service.exportarManutencoes(manutencoes(false), FormatoExportacaoRelatorio.XLSX))) {
+            Sheet resumo = wb.getSheetAt(1);
+            boolean temPeriodo = false;
+            int linhaTotal = -1;
+            for (Row row : resumo) {
+                String primeira = row.getCell(0) == null ? "" : row.getCell(0).toString();
+                if (primeira.startsWith("Período: 01/11/2026 a 30/11/2026")) temPeriodo = true;
+                if (primeira.equals("Total")) linhaTotal = row.getRowNum();
+            }
+            assertTrue(temPeriodo, "filtros ausentes na aba de resumo");
+            String ref = ((org.apache.poi.xssf.usermodel.XSSFSheet) resumo).getCTWorksheet().getAutoFilter().getRef();
+            int ultimaDoFiltro = Integer.parseInt(ref.replaceAll("^.*:[A-Z]+", ""));
+            assertTrue(ultimaDoFiltro - 1 < linhaTotal, "autofiltro inclui a linha Total: " + ref);
         }
     }
 }
