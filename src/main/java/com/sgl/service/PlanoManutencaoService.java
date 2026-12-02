@@ -51,6 +51,8 @@ public class PlanoManutencaoService {
     public List<PlanoManutencaoResponseDTO> listar(UUID equipamentoId) {
         // buscarEntidade já limita à unidade atual (404 para equipamento de outra unidade).
         Equipamento equipamento = equipamentoService.buscarEntidade(equipamentoId);
+        // Os planos seguem a mesma regra da ficha: só quem pode ver o laboratório do equipamento.
+        acessoPolicy.exigirPodeVer(equipamento.getLaboratorio());
         return planoRepository.findByEquipamentoIdOrderByTipoAscCriadoEmAsc(equipamento.getId())
                 .stream()
                 .map(this::paraResposta)

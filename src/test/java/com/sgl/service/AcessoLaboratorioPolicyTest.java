@@ -2,6 +2,11 @@ package com.sgl.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Set;
@@ -17,11 +22,14 @@ import com.sgl.model.Laboratorio;
 import com.sgl.model.enums.CategoriaCargo;
 import com.sgl.model.enums.PapelSistema;
 import com.sgl.model.enums.SituacaoUsuario;
+import com.sgl.repository.UsuarioRepository;
 import com.sgl.security.AuthenticatedUser;
 
 class AcessoLaboratorioPolicyTest {
 
-    private final AcessoLaboratorioPolicy policy = new AcessoLaboratorioPolicy();
+    // O repositório é simulado: só ele responde se a pessoa é membro do laboratório.
+    private final UsuarioRepository usuarioRepository = mock(UsuarioRepository.class);
+    private final AcessoLaboratorioPolicy policy = new AcessoLaboratorioPolicy(usuarioRepository);
     private final Laboratorio lab = Laboratorio.builder().publicId(UUID.randomUUID()).build();
 
     /** Limpa a sessão simulada para um teste não vazar usuário para o próximo. */
@@ -31,11 +39,12 @@ class AcessoLaboratorioPolicyTest {
     }
 
     /** Coloca na sessão um usuário com os papéis e laboratórios indicados. */
-    private void autenticar(CategoriaCargo categoria, Set<PapelSistema> papeis, Set<UUID> laboratorios) {
+    private AuthenticatedUser autenticar(CategoriaCargo categoria, Set<PapelSistema> papeis, Set<UUID> laboratorios) {
         AuthenticatedUser usuario = new AuthenticatedUser(UUID.randomUUID(), papeis, categoria, laboratorios,
                 SituacaoUsuario.ATIVO, UUID.randomUUID());
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(usuario, null, List.of()));
+        return usuario;
     }
 
     @Test
@@ -66,5 +75,41 @@ class AcessoLaboratorioPolicyTest {
     void semPapelESemResponsabilidadeNaoPodeGerir() {
         autenticar(CategoriaCargo.PESQUISADOR, Set.of(), Set.of());
         assertThat(policy.podeGerir(lab)).isFalse();
+    }
+
+    // ---- Leitura (podeVer): gestão, responsável ou membro do laboratório ----
+
+    @Test
+    void gestaoVeQualquerLaboratorioSemConsultarOBanco() {
+        autenticar(CategoriaCargo.ANALISTA, Set.of(PapelSistema.GESTOR), Set.of());
+        assertThat(policy.podeVer(lab.getPublicId())).isTrue();
+        // A gestão já está na sessão: não precisa perguntar ao banco se é membro.
+        verify(usuarioRepository, never()).existsByPublicIdAndLaboratoriosPublicId(any(), any());
+    }
+
+    @Test
+    void responsavelVeSeuLaboratorio() {
+        autenticar(CategoriaCargo.TECNICO, Set.of(), Set.of(lab.getPublicId()));
+        assertThat(policy.podeVer(lab.getPublicId())).isTrue();
+    }
+
+    @Test
+    void membroVeSeuLaboratorioMasNaoPodeGerir() {
+        AuthenticatedUser membro = autenticar(CategoriaCargo.PESQUISADOR, Set.of(), Set.of());
+        when(usuarioRepository.existsByPublicIdAndLaboratoriosPublicId(membro.publicId(), lab.getPublicId()))
+                .thenReturn(true);
+
+        assertThat(policy.podeVer(lab.getPublicId())).isTrue();
+        assertThat(policy.podeGerir(lab)).isFalse();
+    }
+
+    @Test
+    void quemNaoEDoLaboratorioNaoVe() {
+        autenticar(CategoriaCargo.PESQUISADOR, Set.of(), Set.of(UUID.randomUUID()));
+        // O mock devolve false por padrão: a pessoa não é membro deste laboratório.
+        assertThat(policy.podeVer(lab.getPublicId())).isFalse();
+        assertThatThrownBy(() -> policy.exigirPodeVer(lab))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessage("Você só pode ver os equipamentos dos laboratórios em que trabalha.");
     }
 }

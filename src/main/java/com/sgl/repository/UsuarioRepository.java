@@ -34,6 +34,10 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long>{
 
     Optional<Usuario> findByPublicIdAndUnidadePublicId(UUID publicId, UUID unidadePublicId);
 
+    // A pessoa é membro deste laboratório (tabela usuario_laboratorios)? Usado para liberar a
+    // leitura dos equipamentos do laboratório. É uma consulta EXISTS, sem carregar o usuário.
+    boolean existsByPublicIdAndLaboratoriosPublicId(UUID usuarioPublicId, UUID laboratorioPublicId);
+
     Optional<Usuario> findByEmail(String email);
     Optional<Usuario> findByMatricula(String matricula);
     Optional<Usuario> findByCpf(String cpf);
