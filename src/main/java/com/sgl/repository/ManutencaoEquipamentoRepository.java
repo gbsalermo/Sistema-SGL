@@ -66,4 +66,16 @@ public interface ManutencaoEquipamentoRepository extends JpaRepository<Manutenca
         ORDER BY m.dataPrevista, m.id
         """)
     List<ManutencaoEquipamento> findPendentesParaAlerta(Collection<StatusManutencao> status);
+
+    // Relatório de manutenções: mesma regra de escopo do relatório de equipamentos. Os demais
+    // filtros (período, tipo, status, prazo) são aplicados em Java: parâmetro LocalDate nulo
+    // dentro de JPQL ("(:inicio IS NULL OR ...)") falha no Postgres.
+    @Query("""
+        SELECT m FROM ManutencaoEquipamento m
+        JOIN FETCH m.equipamento e JOIN FETCH e.laboratorio l
+        LEFT JOIN FETCH m.plano
+        WHERE l.unidade.publicId = :unidadeId
+          AND (:laboratorioId IS NULL OR l.publicId = :laboratorioId)
+        """)
+    List<ManutencaoEquipamento> findParaRelatorio(UUID unidadeId, UUID laboratorioId);
 }
