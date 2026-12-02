@@ -145,7 +145,9 @@ public class ApiSecurityConfig {
                 "/api/v1/equipamentos", "/api/v1/equipamentos/**",
                 "/api/v1/manutencoes-equipamento/**",
                 "/api/v1/planos-manutencao/**",
-                "/api/v1/anexos-manutencao/**").access(ativo);
+                "/api/v1/anexos-manutencao/**",
+                // Reserva de equipamentos: aberta a qualquer pessoa ativa da unidade.
+                "/api/v1/reservas/**").access(ativo);
 
         // Marking one's own notifications as read is a POST every active user makes (lab responsáveis
         // usually have no system role and are the main audience); NotificacaoService scopes it to the
