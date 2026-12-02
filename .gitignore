@@ -54,3 +54,6 @@ target/
 build/
 
 .worktrees/
+
+# Anexos gravados localmente no desenvolvimento (sgl.anexos.diretorio padrão)
+/data/

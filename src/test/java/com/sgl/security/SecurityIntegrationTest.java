@@ -365,6 +365,26 @@ class SecurityIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
+    // Anexos seguem a regra das rotas de equipamentos: o filtro deixa passar e o serviço decide.
+    @Test
+    void usuarioAtivoSemPapel_rotasDeAnexos_chegamAoServico() throws Exception {
+        Unidade unidade = novaUnidade();
+        Usuario semPapel = novoUsuario(unidade, Perfil.TECNICO, SituacaoUsuario.ATIVO);
+        String unidadeId = unidade.getPublicId().toString();
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/v1/anexos-manutencao/" + UUID.randomUUID())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .multipart("/api/v1/manutencoes-equipamento/" + UUID.randomUUID() + "/anexos")
+                        .file(new org.springframework.mock.web.MockMultipartFile("arquivo", "a.pdf", "application/pdf", "%PDF".getBytes()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId))
+                .andExpect(status().isNotFound());
+    }
+
     @Test
     void usuarioAtivoSemPapel_execucaoManualDeAlertas_retorna403() throws Exception {
         Unidade unidade = novaUnidade();
