@@ -11,14 +11,14 @@ import org.junit.jupiter.api.Test;
 import com.sgl.exception.BusinessRuleException;
 
 /**
- * Regras de horário das reservas com os turnos padrão (07:30–12:00 e 13:30–17:00, seg–sex, 60 dias).
+ * Regras de horário das reservas com os turnos padrão (07:30–12:00 e 13:30–17:00, seg–sex, 30 dias).
  * "Agora" fixo: quarta-feira, 02/12/2026, 09:00.
  */
 class HorarioReservasTest {
 
     private static final LocalDateTime AGORA = LocalDateTime.of(2026, 12, 2, 9, 0);
     private static final String FORA = "Horário fora do funcionamento dos laboratórios.";
-    private final HorarioReservas horario = new HorarioReservas("07:30-12:00,13:30-17:00", "MON-FRI", 60);
+    private final HorarioReservas horario = new HorarioReservas("07:30-12:00,13:30-17:00", "MON-FRI", 30);
 
     private static LocalDateTime t(String iso) {
         return LocalDateTime.parse(iso);
@@ -76,11 +76,16 @@ class HorarioReservasTest {
     }
 
     @Test
-    void recusaPassadoEAlemDe60Dias() {
-        recusa("2026-12-02T08:00", "2026-12-02T08:30", "Escolha um horário futuro, até 60 dias à frente.");
-        recusa("2027-02-01T08:00", "2027-02-01T08:30", "Escolha um horário futuro, até 60 dias à frente.");
-        // 60 dias depois de 02/12/2026 é 31/01/2027 (domingo); a última sexta dentro da janela vale.
-        aceita("2027-01-29T08:00", "2027-01-29T08:30");
+    void recusaPassadoEAlemDe30Dias() {
+        recusa("2026-12-02T08:00", "2026-12-02T08:30", "Escolha um horário futuro, até 30 dias à frente.");
+        // 30 dias depois de 02/12/2026 é 01/01/2027 (sexta): vale; segunda 04/01 já passa da janela.
+        aceita("2027-01-01T08:00", "2027-01-01T08:30");
+        recusa("2027-01-04T08:00", "2027-01-04T08:30", "Escolha um horário futuro, até 30 dias à frente.");
+    }
+
+    @Test
+    void padraoSemConfiguracaoEh30Dias() {
+        assertEquals(30, HorarioReservas.ANTECEDENCIA_PADRAO);
     }
 
     @Test

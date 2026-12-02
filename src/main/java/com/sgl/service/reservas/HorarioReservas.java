@@ -27,6 +27,8 @@ import com.sgl.exception.BusinessRuleException;
 public class HorarioReservas {
 
     public static final int MINUTOS_BLOCO = 30;
+    /** Reservas só até 30 dias à frente (decisão do usuário, 02/12/2026). */
+    public static final int ANTECEDENCIA_PADRAO = 30;
     static final String FORA = "Horário fora do funcionamento dos laboratórios.";
     static final String JANELA = "Escolha um horário futuro, até %d dias à frente.";
 
@@ -45,7 +47,7 @@ public class HorarioReservas {
     public HorarioReservas(
             @Value("${sgl.reservas.turnos:07:30-12:00,13:30-17:00}") String turnos,
             @Value("${sgl.reservas.dias:MON-FRI}") String dias,
-            @Value("${sgl.reservas.dias-antecedencia:60}") int diasAntecedencia) {
+            @Value("${sgl.reservas.dias-antecedencia:" + ANTECEDENCIA_PADRAO + "}") int diasAntecedencia) {
         this.turnos = lerTurnos(turnos);
         this.dias = lerDias(dias);
         this.diasAntecedencia = diasAntecedencia;

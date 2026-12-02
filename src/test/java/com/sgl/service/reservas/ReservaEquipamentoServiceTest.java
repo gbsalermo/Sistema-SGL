@@ -81,7 +81,7 @@ class ReservaEquipamentoServiceTest {
         TenantContext.definir(UNIDADE_ID);
         Clock clock = Clock.fixed(Instant.parse("2026-12-02T12:00:00Z"), ZoneOffset.UTC);
         service = new ReservaEquipamentoService(equipamentoRepository, reservaRepository, manutencaoRepository,
-                usuarioRepository, new HorarioReservas("07:30-12:00,13:30-17:00", "MON-FRI", 60), clock);
+                usuarioRepository, new HorarioReservas("07:30-12:00,13:30-17:00", "MON-FRI", 30), clock);
         laboratorio = new Laboratorio();
         laboratorio.setPublicId(UUID.randomUUID());
         laboratorio.setNome("Lab Química");
