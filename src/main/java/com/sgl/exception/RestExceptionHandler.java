@@ -7,6 +7,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -173,6 +174,21 @@ public class RestExceptionHandler {
         );
     }
     
+    // Raised when an entity with @Version was changed by someone else between read and write.
+    // It is not a server fault: the user just needs to reload and repeat the action.
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<ApiError> handleOptimisticLock(
+            OptimisticLockingFailureException ex,
+            HttpServletRequest request) {
+
+        return buildResponse(
+                HttpStatus.CONFLICT,
+                "Alteração concorrente",
+                "Este registro foi alterado por outra pessoa. Recarregue a página e tente de novo.",
+                request.getRequestURI()
+        );
+    }
+
     @ExceptionHandler({
             BusinessRuleException.class,
             IllegalArgumentException.class
@@ -284,6 +300,11 @@ public class RestExceptionHandler {
             mensagem = "Um campo de texto ultrapassou o tamanho permitido. "
                     + "Revise os campos preenchidos.";
             codigo = "CAMPO_TEXTO_EXTENSO";
+        } else if ("23505".equals(estado) && "uk_manutencao_agendada_por_plano".equals(nomeDaConstraint(ex))) {
+            // Corrida: duas requisições tentaram criar a segunda AGENDADA do mesmo plano.
+            status = HttpStatus.CONFLICT;
+            mensagem = "Este plano já tem uma manutenção agendada; recarregue a página.";
+            codigo = "PLANO_JA_AGENDADO";
         } else if ("23505".equals(estado)) {
             status = HttpStatus.CONFLICT;
             mensagem = "Já existe um registro com o mesmo valor em um campo único. "
@@ -313,6 +334,12 @@ public class RestExceptionHandler {
                 estado == null ? "desconhecido" : estado, codigo, request.getRequestURI());
         return buildResponse(status, "Dados inválidos ou conflitantes", mensagem,
                 request.getRequestURI(), codigo);
+    }
+
+    /** Nome da constraint violada (só o nome, nunca valores); "desconhecida" se o Hibernate não informar. */
+    private static String nomeDaConstraint(DataIntegrityViolationException e) {
+        return e.getCause() instanceof org.hibernate.exception.ConstraintViolationException cve
+                && cve.getConstraintName() != null ? cve.getConstraintName() : "desconhecida";
     }
 
     private String identificarSqlState(Throwable erro) {

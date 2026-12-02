@@ -82,4 +82,16 @@ class RestExceptionHandlerTest {
         assertThat(response.getBody().message()).doesNotContain("senha", "SELECT");
     }
 
+    @Test
+    void duplicidadeDaAgendadaDoPlanoTrazMensagemEspecifica() {
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/v1/manutencoes-equipamento/x/concluir");
+        var causa = new org.hibernate.exception.ConstraintViolationException(
+                "could not execute statement", new SQLException("duplicate key", "23505"),
+                "uk_manutencao_agendada_por_plano");
+        var response = handler.handleDataIntegrity(new DataIntegrityViolationException("x", causa), req);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().message())
+                .isEqualTo("Este plano já tem uma manutenção agendada; recarregue a página.");
+    }
 }
