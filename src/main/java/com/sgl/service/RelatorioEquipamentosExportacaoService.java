@@ -178,7 +178,10 @@ public class RelatorioEquipamentosExportacaoService {
             com.lowagie.text.Font subtitulo = new com.lowagie.text.Font(
                     com.lowagie.text.Font.HELVETICA, 11, com.lowagie.text.Font.BOLD, AZUL);
             for (GrupoRelatorioManutencaoDTO g : r.grupos()) {
-                doc.add(new Paragraph(g.nome(), subtitulo));
+                Paragraph nomeGrupo = new Paragraph(g.nome(), subtitulo);
+                // Espaço entre o título do grupo e a tabela: sem ele as letras de baixo ficam cortadas.
+                nomeGrupo.setSpacingAfter(6);
+                doc.add(nomeGrupo);
                 PdfPTable tabela = tabelaPdf(colunas,
                         new float[]{1.8f, 1.0f, 0.9f, 0.9f, 0.9f, 0.9f, 0.7f, 0.9f, 1.4f, 0.9f, 0.8f});
                 for (ItemRelatorioManutencaoDTO i : g.itens()) {
