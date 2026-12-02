@@ -43,4 +43,7 @@ public class EquipamentoRequestDTO implements Serializable {
     private String patrimonio;
 
     private String observacao;
+
+    // Disponível para reserva por qualquer pessoa da unidade. Nulo = não mexe (mantém o valor atual).
+    private Boolean reservavel;
 }
