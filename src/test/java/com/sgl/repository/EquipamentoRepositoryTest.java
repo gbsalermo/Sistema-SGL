@@ -69,4 +69,22 @@ class EquipamentoRepositoryTest {
         assertThat(repo.existsByPatrimonioIgnoreCaseAndLaboratorioUnidadePublicIdAndPublicIdNot(
                 "pt-001", u2.getPublicId(), UUID.randomUUID())).isFalse();
     }
+
+    // Relatório: sem laboratório traz a unidade inteira (ordenada por laboratório e nome);
+    // com laboratório, só ele; outra unidade nunca aparece.
+    @Test
+    void findParaRelatorioFiltraUnidadeELaboratorio() {
+        Unidade u1 = unidade("R1");
+        Unidade u2 = unidade("R2");
+        Laboratorio labA = lab(u1, "Lab A");
+        Laboratorio labB = lab(u1, "Lab B");
+        equip(labB, "Estufa", null);
+        equip(labA, "Centrífuga", null);
+        equip(lab(u2, "Lab C"), "Autoclave", null);
+
+        assertThat(repo.findParaRelatorio(u1.getPublicId(), null))
+                .extracting(Equipamento::getNome).containsExactly("Centrífuga", "Estufa");
+        assertThat(repo.findParaRelatorio(u1.getPublicId(), labB.getPublicId()))
+                .extracting(Equipamento::getNome).containsExactly("Estufa");
+    }
 }
