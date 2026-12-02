@@ -14,6 +14,8 @@
 #   docker compose --env-file /opt/sgl/env/api.env --profile cli run --rm backup
 #   BACKUP_FILE_TO_RESTORE=<arquivo>.tar.gz docker compose ... --profile cli run --rm restore
 #   docker compose --env-file /opt/sgl/env/api.env --profile cli run --rm sanitize
+#   BACKUP_FILE_TO_RESTORE=<arquivo>_anexos.tar.gz docker compose ... --profile cli run --rm restore-anexos
+#   (cada backup gera um par: <prefixo>.sql.tar.gz para o banco e <prefixo>_anexos.tar.gz)
 # =============================================================================
 
 services:
@@ -72,6 +74,10 @@ services:
       # Origens CORS permitidas. Em produção o front usa a mesma origem (/api via Nginx).
       SGL_CORS_ALLOWED_ORIGINS: ${SGL_CORS_ALLOWED_ORIGINS:-}
       VERSION: ${IO_VERSION:-local}
+      # Anexos de manutenção (fase 5): arquivos fora do banco, no volume abaixo.
+      SGL_ANEXOS_DIRETORIO: /var/lib/sgl/anexos
+    volumes:
+      - data_anexos:/var/lib/sgl/anexos
 
   backup:
     image: postgres:16-alpine
@@ -80,6 +86,8 @@ services:
       - db
     volumes:
       - data_backup:/backup
+      # Anexos entram no mesmo backup, somente leitura (o backup nunca altera os arquivos).
+      - data_anexos:/anexos:ro
     networks:
       - stack
     environment:
@@ -94,6 +102,7 @@ services:
         pg_dump --file $$BACKUP_PGDB --format=p --encoding=UTF8 --no-owner --no-privileges --clean --if-exists ${DB_NAME:-sgl_db} &&
         tar -czf $$BACKUP_PGDB.tar.gz $$BACKUP_PGDB &&
         rm -f $$BACKUP_PGDB &&
+        tar -czf $${BACKUP_PGDB%.sql}_anexos.tar.gz -C /anexos . &&
         find /backup -name '*.tar.gz' -mtime +${BACKUP_RETENTION_DAYS:-30} -print -delete &&
         ls -lh /backup | tail -5"
     profiles:
@@ -117,12 +126,41 @@ services:
         cd /backup &&
         FILE_TO_RESTORE=${BACKUP_FILE_TO_RESTORE:-no_file_to_restore} &&
         test -f "$$FILE_TO_RESTORE" &&
+        case "$$FILE_TO_RESTORE" in *_anexos.tar.gz) echo "Este e o backup dos ANEXOS: use o servico restore-anexos." >&2; exit 1;; esac &&
         tar -zxf "$$FILE_TO_RESTORE" &&
         BACKUP_PGDB="$${FILE_TO_RESTORE%.tar.gz}" &&
+        test -s "$$BACKUP_PGDB" &&
         dropdb --if-exists --force ${DB_NAME:-sgl_db} &&
         createdb --encoding UTF8 ${DB_NAME:-sgl_db} &&
         psql -v ON_ERROR_STOP=1 -d ${DB_NAME:-sgl_db} < "$$BACKUP_PGDB" &&
         rm -f "$$BACKUP_PGDB"'
+    profiles:
+      - cli
+
+  # Restaura os anexos de um backup (arquivo *_anexos.tar.gz). Use junto do restore do banco,
+  # com o par do mesmo horário, para os registros e os arquivos voltarem iguais.
+  # Salvaguardas: só aceita *_anexos.tar.gz, testa o arquivo inteiro e extrai numa pasta temporária;
+  # os anexos atuais só são trocados depois que tudo deu certo (erro de nome não apaga nada).
+  # Teste: scripts/testar-restore-anexos.sh
+  restore-anexos:
+    image: postgres:16-alpine
+    restart: "no"
+    volumes:
+      - data_backup:/backup:ro
+      - data_anexos:/anexos
+    command: >
+      sh -c 'set -ex &&
+        FILE_TO_RESTORE=/backup/$${BACKUP_FILE_TO_RESTORE:-no_file_to_restore} &&
+        test -f "$$FILE_TO_RESTORE" &&
+        case "$$FILE_TO_RESTORE" in *_anexos.tar.gz) ;; *) echo "Use o arquivo *_anexos.tar.gz (o outro e o dump do banco)." >&2; exit 1;; esac &&
+        tar -tzf "$$FILE_TO_RESTORE" >/dev/null &&
+        rm -rf /anexos/.restaurando && mkdir /anexos/.restaurando &&
+        tar -xzf "$$FILE_TO_RESTORE" -C /anexos/.restaurando &&
+        find /anexos -mindepth 1 -maxdepth 1 ! -name .restaurando -exec rm -rf {} + &&
+        find /anexos/.restaurando -mindepth 1 -maxdepth 1 -exec mv {} /anexos/ \; &&
+        rmdir /anexos/.restaurando'
+    environment:
+      BACKUP_FILE_TO_RESTORE: ${BACKUP_FILE_TO_RESTORE:-}
     profiles:
       - cli
 
@@ -159,3 +197,7 @@ volumes:
   data_backup:
     external: true
     name: ${IO_PROJECT:-sgl}_${IO_APP:-api}_${IO_STAGE:-release}_backup
+  # Criado pelo bootstrap do kit (VOLUMES_EXTRAS="api:anexos"); rode o bootstrap antes da tag com a V57.
+  data_anexos:
+    external: true
+    name: ${IO_PROJECT:-sgl}_${IO_APP:-api}_${IO_STAGE:-release}_anexos

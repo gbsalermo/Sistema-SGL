@@ -1,5 +1,6 @@
 package com.sgl.repository;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -96,5 +97,21 @@ class ManutencaoEquipamentoRepositoryTest {
 
         assertFalse(manutencaoRepository.existsByEquipamentoIdAndStatusAndEquipamentoParadoTrue(
                 b.getId(), StatusManutencao.ABERTA));
+    }
+
+    // Relatório: a manutenção de outra unidade nunca aparece; laboratorioId nulo = unidade inteira.
+    @Test
+    void findParaRelatorioFiltraUnidadeELaboratorio() {
+        Equipamento daUnidade = novoEquipamento(910004);
+        Equipamento deOutra = novoEquipamento(910005);
+        manutencao(daUnidade, novoUsuario(daUnidade), StatusManutencao.CONCLUIDA, false);
+        manutencao(deOutra, novoUsuario(deOutra), StatusManutencao.CONCLUIDA, false);
+        var unidadeId = daUnidade.getLaboratorio().getUnidade().getPublicId();
+
+        assertEquals(1, manutencaoRepository.findParaRelatorio(unidadeId, null).size());
+        assertEquals(1, manutencaoRepository.findParaRelatorio(unidadeId,
+                daUnidade.getLaboratorio().getPublicId()).size());
+        assertEquals(0, manutencaoRepository.findParaRelatorio(unidadeId,
+                deOutra.getLaboratorio().getPublicId()).size());
     }
 }
