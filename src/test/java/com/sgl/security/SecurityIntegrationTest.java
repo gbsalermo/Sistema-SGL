@@ -88,7 +88,9 @@ class SecurityIntegrationTest {
     void semToken_rotaProtegida_retorna401() throws Exception {
         mockMvc.perform(get(LABORATORIOS))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.codigo").value("NAO_AUTENTICADO"));
+                .andExpect(jsonPath("$.codigo").value("NAO_AUTENTICADO"))
+                // A tela mostra este texto em vez de uma mensagem genérica.
+                .andExpect(jsonPath("$.message").value(SecurityErrorWriter.mensagem("NAO_AUTENTICADO")));
     }
 
     @Test
@@ -370,7 +372,10 @@ class SecurityIntegrationTest {
 
         mockMvc.perform(post("/api/v1/admin/alertas-manutencao/execucao")
                         .header(HttpHeaders.AUTHORIZATION, bearer(semPapel)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("ACESSO_NEGADO"))
+                // Recusa do filtro de segurança também traz texto para a tela.
+                .andExpect(jsonPath("$.message").value("Você não tem permissão para fazer esta operação."));
     }
 
     @Test
