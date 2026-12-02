@@ -79,6 +79,11 @@ public class Equipamento implements Serializable {
     @Column(columnDefinition = "TEXT")
     private String observacao;
 
+    // Aparece na tela de reserva para qualquer pessoa da unidade (o responsável liga; padrão: não).
+    @Builder.Default
+    @Column(nullable = false)
+    private boolean reservavel = false;
+
     // Só preenchidos quando o equipamento é baixado.
     @Column(name = "data_baixa")
     private LocalDate dataBaixa;
