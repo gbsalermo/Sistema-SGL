@@ -335,6 +335,34 @@ class SecurityIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
+    // O responsável pelo laboratório não tem papel de sistema: a regra geral de gravação (só gestão)
+    // não pode barrá-lo nas rotas de equipamentos. Usamos ids inexistentes de propósito: o 404 prova
+    // que a requisição passou pelo filtro de segurança e chegou ao serviço (que decide o acesso).
+    @Test
+    void usuarioAtivoSemPapel_gravacoesDeEquipamentos_chegamAoServico() throws Exception {
+        Unidade unidade = novaUnidade();
+        Usuario semPapel = novoUsuario(unidade, Perfil.TECNICO, SituacaoUsuario.ATIVO);
+        assertThat(semPapel.getPapeis()).isEmpty();
+        String unidadeId = unidade.getPublicId().toString();
+
+        mockMvc.perform(post("/api/v1/equipamentos")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"laboratorioId\":\"" + UUID.randomUUID() + "\",\"nome\":\"Estufa\"}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/manutencoes-equipamento/" + UUID.randomUUID() + "/conclusao")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dataConclusao\":\"2026-01-01\",\"servicoRealizado\":\"Ajuste\"}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/planos-manutencao/" + UUID.randomUUID() + "/desativacao")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId))
+                .andExpect(status().isNotFound());
+    }
+
     @Test
     void usuarioAtivoSemPapel_execucaoManualDeAlertas_retorna403() throws Exception {
         Unidade unidade = novaUnidade();
