@@ -136,6 +136,15 @@ public class ApiSecurityConfig {
         // A laboratory's team is managed by its responsável, who usually has no system role, so these
         // writes only need an active session here; EquipeLaboratorioService decides per laboratory.
         auth.requestMatchers("/api/v1/laboratorios/*/equipe", "/api/v1/laboratorios/*/equipe/**").access(ativo);
+        // Equipamentos, manutenções e planos: mesmo caso da equipe. O responsável pelo laboratório
+        // costuma não ter papel de sistema, e a regra geral de gravação (só gestão) o barrava antes
+        // de chegar ao serviço. Aqui basta sessão ativa; quem decide, laboratório a laboratório, é
+        // AcessoLaboratorioPolicy.exigirPodeGerir dentro dos serviços (gestão ou responsável).
+        // A execução manual dos alertas fica em /api/v1/admin/** e continua só para o administrador geral.
+        auth.requestMatchers(
+                "/api/v1/equipamentos", "/api/v1/equipamentos/**",
+                "/api/v1/manutencoes-equipamento/**",
+                "/api/v1/planos-manutencao/**").access(ativo);
 
         // Marking one's own notifications as read is a POST every active user makes (lab responsáveis
         // usually have no system role and are the main audience); NotificacaoService scopes it to the

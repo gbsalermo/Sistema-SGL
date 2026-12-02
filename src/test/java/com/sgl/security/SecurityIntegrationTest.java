@@ -88,7 +88,9 @@ class SecurityIntegrationTest {
     void semToken_rotaProtegida_retorna401() throws Exception {
         mockMvc.perform(get(LABORATORIOS))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.codigo").value("NAO_AUTENTICADO"));
+                .andExpect(jsonPath("$.codigo").value("NAO_AUTENTICADO"))
+                // A tela mostra este texto em vez de uma mensagem genérica.
+                .andExpect(jsonPath("$.message").value(SecurityErrorWriter.mensagem("NAO_AUTENTICADO")));
     }
 
     @Test
@@ -335,6 +337,34 @@ class SecurityIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
+    // O responsável pelo laboratório não tem papel de sistema: a regra geral de gravação (só gestão)
+    // não pode barrá-lo nas rotas de equipamentos. Usamos ids inexistentes de propósito: o 404 prova
+    // que a requisição passou pelo filtro de segurança e chegou ao serviço (que decide o acesso).
+    @Test
+    void usuarioAtivoSemPapel_gravacoesDeEquipamentos_chegamAoServico() throws Exception {
+        Unidade unidade = novaUnidade();
+        Usuario semPapel = novoUsuario(unidade, Perfil.TECNICO, SituacaoUsuario.ATIVO);
+        assertThat(semPapel.getPapeis()).isEmpty();
+        String unidadeId = unidade.getPublicId().toString();
+
+        mockMvc.perform(post("/api/v1/equipamentos")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"laboratorioId\":\"" + UUID.randomUUID() + "\",\"nome\":\"Estufa\"}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/manutencoes-equipamento/" + UUID.randomUUID() + "/conclusao")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dataConclusao\":\"2026-01-01\",\"servicoRealizado\":\"Ajuste\"}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/planos-manutencao/" + UUID.randomUUID() + "/desativacao")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId))
+                .andExpect(status().isNotFound());
+    }
+
     @Test
     void usuarioAtivoSemPapel_execucaoManualDeAlertas_retorna403() throws Exception {
         Unidade unidade = novaUnidade();
@@ -342,7 +372,10 @@ class SecurityIntegrationTest {
 
         mockMvc.perform(post("/api/v1/admin/alertas-manutencao/execucao")
                         .header(HttpHeaders.AUTHORIZATION, bearer(semPapel)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("ACESSO_NEGADO"))
+                // Recusa do filtro de segurança também traz texto para a tela.
+                .andExpect(jsonPath("$.message").value("Você não tem permissão para fazer esta operação."));
     }
 
     @Test

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -30,6 +31,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.sgl.dto.request.AgendamentoManutencaoRequestDTO;
@@ -819,5 +821,15 @@ class ManutencaoEquipamentoServiceTest {
         // 5/12 está a 5 dias de hoje (30/11), dentro dos 10 de antecedência do plano.
         assertEquals(planoId, r.getPlanoId());
         assertEquals(com.sgl.model.enums.SituacaoPrazo.PROXIMA, r.getSituacaoPrazo());
+    }
+
+    // O histórico segue a regra de leitura da ficha: sem acesso ao laboratório, 403 e nada é consultado.
+    @Test
+    void quemNaoVeOLaboratorioNaoListaOHistorico() {
+        equipamentoEncontrado();
+        doThrow(new AccessDeniedException("negado")).when(acessoPolicy).exigirPodeVer(laboratorio);
+
+        assertThrows(AccessDeniedException.class, () -> service.listarPorEquipamento(EQUIP_ID));
+        verify(manutencaoRepository, never()).findByEquipamentoIdOrderByDataAberturaDescCriadoEmDesc(anyLong());
     }
 }

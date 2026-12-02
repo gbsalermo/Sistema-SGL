@@ -36,8 +36,8 @@ import lombok.RequiredArgsConstructor;
  * Cadastro, edição, baixa e exclusão de equipamentos de laboratório.
  *
  * <p>Regras gerais: toda operação exige unidade (tenant) ativa e só enxerga dados dela;
- * a leitura é liberada a qualquer usuário da unidade; a escrita exige que o usuário possa
- * gerir o laboratório do equipamento ({@link AcessoLaboratorioPolicy}).
+ * a leitura exige que o usuário possa ver o laboratório (gestão, responsável ou membro) e a
+ * escrita exige que possa gerir o laboratório do equipamento ({@link AcessoLaboratorioPolicy}).
  */
 @Service
 @RequiredArgsConstructor
@@ -54,6 +54,8 @@ public class EquipamentoService {
     @Transactional(readOnly = true)
     public List<EquipamentoResponseDTO> listarPorLaboratorio(UUID laboratorioId) {
         UUID unidadeId = unidadeAtual();
+        // Só lista os equipamentos de um laboratório em que a pessoa trabalha (ou se for da gestão).
+        acessoPolicy.exigirPodeVer(laboratorioId);
         List<Equipamento> equipamentos = equipamentoRepository
                 .findByLaboratorioPublicIdAndLaboratorioUnidadePublicIdOrderByNomeAsc(laboratorioId, unidadeId);
         // UMA consulta da agenda do laboratório, agrupada por equipamento (evita N+1).
@@ -91,6 +93,7 @@ public class EquipamentoService {
     @Transactional(readOnly = true)
     public EquipamentoResponseDTO buscarPorId(UUID id) {
         Equipamento equipamento = buscarEntidade(id);
+        acessoPolicy.exigirPodeVer(equipamento.getLaboratorio());
         return comPrazo(equipamento, agendaPorEquipamento(unidadeAtual(), equipamento.getLaboratorio().getPublicId()));
     }
 

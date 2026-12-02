@@ -54,6 +54,8 @@ public class ManutencaoEquipamentoService {
     public List<ManutencaoEquipamentoResponseDTO> listarPorEquipamento(UUID equipamentoId) {
         // buscarEntidade já limita à unidade atual (404 para equipamento de outra unidade).
         Equipamento equipamento = equipamentoService.buscarEntidade(equipamentoId);
+        // O histórico segue a mesma regra da ficha: só quem pode ver o laboratório do equipamento.
+        acessoPolicy.exigirPodeVer(equipamento.getLaboratorio());
         List<ManutencaoEquipamento> todas = manutencaoRepository
                 .findByEquipamentoIdOrderByDataAberturaDescCriadoEmDesc(equipamento.getId());
         // Agendadas primeiro (a mais próxima no topo); depois o histórico, da mais recente para a mais antiga.

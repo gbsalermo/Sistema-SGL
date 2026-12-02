@@ -387,4 +387,22 @@ class EquipamentoServiceTest {
 
         verify(manutencaoRepository, times(1)).findAgendaPendente(eq(UNIDADE_ID), eq(LAB_ID), any());
     }
+
+    // Leitura restrita: quem não pode ver o laboratório recebe 403 e nada é consultado.
+    @Test
+    void quemNaoVeOLaboratorioNaoListaSeusEquipamentos() {
+        doThrow(new AccessDeniedException("negado")).when(acessoPolicy).exigirPodeVer(LAB_ID);
+
+        assertThrows(AccessDeniedException.class, () -> service.listarPorLaboratorio(LAB_ID));
+        verify(equipamentoRepository, never())
+                .findByLaboratorioPublicIdAndLaboratorioUnidadePublicIdOrderByNomeAsc(any(), any());
+    }
+
+    @Test
+    void quemNaoVeOLaboratorioNaoAbreAFicha() {
+        equipamentoExiste();
+        doThrow(new AccessDeniedException("negado")).when(acessoPolicy).exigirPodeVer(laboratorio);
+
+        assertThrows(AccessDeniedException.class, () -> service.buscarPorId(EQUIP_ID));
+    }
 }

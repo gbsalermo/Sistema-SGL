@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -350,5 +351,15 @@ class PlanoManutencaoServiceTest {
 
         assertThrows(ResourceNotFoundException.class, () -> service.desativar(PLANO_ID));
         verify(acessoPolicy, never()).exigirPodeGerir(any());
+    }
+
+    // Os planos seguem a regra de leitura da ficha: sem acesso ao laboratório, 403 e nada é consultado.
+    @Test
+    void quemNaoVeOLaboratorioNaoListaOsPlanos() {
+        equipamentoEncontrado();
+        doThrow(new AccessDeniedException("negado")).when(acessoPolicy).exigirPodeVer(laboratorio);
+
+        assertThrows(AccessDeniedException.class, () -> service.listar(EQUIP_ID));
+        verify(planoRepository, never()).findByEquipamentoIdOrderByTipoAscCriadoEmAsc(anyLong());
     }
 }
