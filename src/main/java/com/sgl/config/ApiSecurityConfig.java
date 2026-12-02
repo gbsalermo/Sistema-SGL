@@ -144,7 +144,8 @@ public class ApiSecurityConfig {
         auth.requestMatchers(
                 "/api/v1/equipamentos", "/api/v1/equipamentos/**",
                 "/api/v1/manutencoes-equipamento/**",
-                "/api/v1/planos-manutencao/**").access(ativo);
+                "/api/v1/planos-manutencao/**",
+                "/api/v1/anexos-manutencao/**").access(ativo);
 
         // Marking one's own notifications as read is a POST every active user makes (lab responsáveis
         // usually have no system role and are the main audience); NotificacaoService scopes it to the

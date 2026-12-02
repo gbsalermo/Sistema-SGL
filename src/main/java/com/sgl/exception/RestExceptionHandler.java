@@ -176,6 +176,16 @@ public class RestExceptionHandler {
     
     // Raised when an entity with @Version was changed by someone else between read and write.
     // It is not a server fault: the user just needs to reload and repeat the action.
+    // Arquivo acima do limite do multipart (spring.servlet.multipart.max-file-size): o Spring recusa
+    // antes de chegar ao controller. Mesma mensagem da validação do serviço de anexos.
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiError> handleUploadGrande(
+            org.springframework.web.multipart.MaxUploadSizeExceededException ex,
+            HttpServletRequest request) {
+        return buildResponse(HttpStatus.BAD_REQUEST, "Arquivo grande demais", "O arquivo passa de 10 MB.",
+                request.getRequestURI());
+    }
+
     @ExceptionHandler(OptimisticLockingFailureException.class)
     public ResponseEntity<ApiError> handleOptimisticLock(
             OptimisticLockingFailureException ex,
