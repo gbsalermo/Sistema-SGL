@@ -385,6 +385,23 @@ class SecurityIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
+    // Reserva é para todos: as rotas novas só exigem sessão ativa; o serviço decide o resto.
+    @Test
+    void usuarioAtivoSemPapel_rotasDeReserva_chegamAoServico() throws Exception {
+        Unidade unidade = novaUnidade();
+        Usuario semPapel = novoUsuario(unidade, Perfil.TECNICO, SituacaoUsuario.ATIVO);
+        String unidadeId = unidade.getPublicId().toString();
+
+        mockMvc.perform(get("/api/v1/reservas/equipamentos")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/reservas/" + UUID.randomUUID() + "/cancelamento")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(semPapel))
+                        .header(TenantContext.HEADER_UNIDADE, unidadeId))
+                .andExpect(status().isNotFound());
+    }
+
     @Test
     void usuarioAtivoSemPapel_execucaoManualDeAlertas_retorna403() throws Exception {
         Unidade unidade = novaUnidade();

@@ -1,5 +1,11 @@
 package com.sgl.service;
 
+import com.sgl.repository.ReservaEquipamentoRepository;
+import com.sgl.model.enums.StatusReserva;
+import com.sgl.model.Usuario;
+import com.sgl.model.ReservaEquipamento;
+import java.time.ZoneId;
+import java.time.LocalDateTime;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -49,6 +55,7 @@ public class EquipamentoService {
     private final LaboratorioRepository laboratorioRepository;
     private final UsuarioRepository usuarioRepository;
     private final AcessoLaboratorioPolicy acessoPolicy;
+    private final ReservaEquipamentoRepository reservaRepository;
     private final Clock clock;
 
     @Transactional(readOnly = true)
@@ -181,6 +188,22 @@ public class EquipamentoService {
                     manutencaoRepository.save(agendada);
                 });
 
+        // As reservas futuras também deixam de valer (mesmo tratamento das manutenções agendadas).
+        LocalDateTime agora = LocalDateTime.now(clock.withZone(ZoneId.of("America/Sao_Paulo")));
+        List<ReservaEquipamento> reservas = reservaRepository
+                .findByEquipamentoIdAndStatusAndInicioAfter(equipamento.getId(), StatusReserva.ATIVA, agora);
+        if (!reservas.isEmpty()) {
+            Usuario quemBaixou = CurrentUser.find()
+                    .flatMap(u -> usuarioRepository.findByPublicId(u.publicId()))
+                    .orElse(null);
+            reservas.forEach(r -> {
+                r.setStatus(StatusReserva.CANCELADA);
+                r.setCanceladaPor(quemBaixou);
+                r.setCanceladaEm(agora);
+            });
+            reservaRepository.saveAll(reservas);
+        }
+
         equipamento.setSituacao(SituacaoEquipamento.INATIVO);
         equipamento.setDataBaixa(dto.getDataBaixa());
         equipamento.setMotivoBaixa(textoOuNulo(dto.getMotivo()));
@@ -221,6 +244,9 @@ public class EquipamentoService {
         equipamento.setAnoFabricacao(dto.getAnoFabricacao());
         equipamento.setPatrimonio(patrimonio);
         equipamento.setObservacao(textoOuNulo(dto.getObservacao()));
+        if (dto.getReservavel() != null) {
+            equipamento.setReservavel(dto.getReservavel());
+        }
     }
 
     private static void exigirAtivo(Equipamento equipamento, String acao) {

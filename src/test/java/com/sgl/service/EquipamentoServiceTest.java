@@ -1,6 +1,7 @@
 package com.sgl.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -78,6 +79,8 @@ class EquipamentoServiceTest {
     private UsuarioRepository usuarioRepository;
     @Mock
     private AcessoLaboratorioPolicy acessoPolicy;
+    @Mock
+    private com.sgl.repository.ReservaEquipamentoRepository reservaRepository;
 
     private EquipamentoService service;
 
@@ -90,7 +93,7 @@ class EquipamentoServiceTest {
         // "Hoje" fixo em 2026-11-30 para o cálculo do prazo ser previsível.
         Clock clock = Clock.fixed(Instant.parse("2026-11-30T12:00:00Z"), ZoneOffset.UTC);
         service = new EquipamentoService(equipamentoRepository, manutencaoRepository, planoRepository,
-                laboratorioRepository, usuarioRepository, acessoPolicy, clock);
+                laboratorioRepository, usuarioRepository, acessoPolicy, reservaRepository, clock);
         Unidade unidade = new Unidade();
         unidade.setPublicId(UNIDADE_ID);
         laboratorio = new Laboratorio();
@@ -404,5 +407,53 @@ class EquipamentoServiceTest {
         doThrow(new AccessDeniedException("negado")).when(acessoPolicy).exigirPodeVer(laboratorio);
 
         assertThrows(AccessDeniedException.class, () -> service.buscarPorId(EQUIP_ID));
+    }
+
+    // ---- Reserva de equipamentos ----
+
+    @Test
+    void atualizarLigaReservavel() {
+        equipamentoExiste();
+        when(equipamentoRepository.save(any(Equipamento.class))).thenAnswer(i -> i.getArgument(0));
+        EquipamentoRequestDTO dto = requestMinimo();
+        dto.setReservavel(true);
+
+        EquipamentoResponseDTO resposta = service.atualizar(EQUIP_ID, dto);
+
+        assertEquals(true, equipamento.isReservavel());
+        assertEquals(true, resposta.isReservavel());
+    }
+
+    @Test
+    void criarSemInformarFicaNaoReservavel() {
+        laboratorioExiste();
+        when(equipamentoRepository.save(any(Equipamento.class))).thenAnswer(i -> i.getArgument(0));
+
+        EquipamentoResponseDTO resposta = service.criar(requestMinimo());
+
+        assertEquals(false, resposta.isReservavel());
+    }
+
+    @Test
+    void baixaCancelaReservasFuturas() {
+        equipamentoExiste();
+        when(manutencaoRepository.existsByEquipamentoIdAndStatus(10L, StatusManutencao.ABERTA)).thenReturn(false);
+        when(equipamentoRepository.save(any(Equipamento.class))).thenAnswer(i -> i.getArgument(0));
+        com.sgl.model.ReservaEquipamento r1 = com.sgl.model.ReservaEquipamento.builder()
+                .status(com.sgl.model.enums.StatusReserva.ATIVA).build();
+        com.sgl.model.ReservaEquipamento r2 = com.sgl.model.ReservaEquipamento.builder()
+                .status(com.sgl.model.enums.StatusReserva.ATIVA).build();
+        when(reservaRepository.findByEquipamentoIdAndStatusAndInicioAfter(eq(10L),
+                eq(com.sgl.model.enums.StatusReserva.ATIVA), any())).thenReturn(List.of(r1, r2));
+        BaixaEquipamentoRequestDTO dto = new BaixaEquipamentoRequestDTO();
+        dto.setDataBaixa(LocalDate.now());
+        dto.setMotivo("Obsoleto");
+
+        service.baixar(EQUIP_ID, dto);
+
+        assertEquals(com.sgl.model.enums.StatusReserva.CANCELADA, r1.getStatus());
+        assertEquals(com.sgl.model.enums.StatusReserva.CANCELADA, r2.getStatus());
+        assertNotNull(r1.getCanceladaEm());
+        verify(reservaRepository).saveAll(List.of(r1, r2));
     }
 }

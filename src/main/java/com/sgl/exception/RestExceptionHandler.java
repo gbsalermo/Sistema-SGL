@@ -161,6 +161,12 @@ public class RestExceptionHandler {
                 request.getRequestURI(), AUTENTICACAO_INDISPONIVEL);
     }
 
+    // Conflito com o estado atual (ex.: horário de reserva que acabou de ser ocupado): 409.
+    @ExceptionHandler(ConflitoException.class)
+    public ResponseEntity<ApiError> handleConflito(ConflitoException ex, HttpServletRequest request) {
+        return buildResponse(HttpStatus.CONFLICT, "Conflito", ex.getMessage(), request.getRequestURI());
+    }
+
     @ExceptionHandler(StockConflictException.class)
     public ResponseEntity<ApiError> handleStockConflict(
             StockConflictException ex,

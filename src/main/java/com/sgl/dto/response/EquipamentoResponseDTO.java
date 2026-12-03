@@ -40,8 +40,12 @@ public class EquipamentoResponseDTO implements Serializable {
     private SituacaoPrazo situacaoPrazo;
 
     /** Converte a entidade; só expõe publicIds, nunca o id numérico. */
+    // Aparece na tela de reserva de equipamentos.
+    private boolean reservavel;
+
     public EquipamentoResponseDTO(Equipamento e) {
         this.id = e.getPublicId();
+        this.reservavel = e.isReservavel();
         this.laboratorioId = e.getLaboratorio().getPublicId();
         this.laboratorioNome = e.getLaboratorio().getNome();
         this.nome = e.getNome();
